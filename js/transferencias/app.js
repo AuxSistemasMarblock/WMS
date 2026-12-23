@@ -18,7 +18,8 @@ const BACKEND_URL = resolveBackendURL();
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const m2 = n => `${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })} m²`;
+// Hasta 5 decimales, la precisión de NetSuite: los m² se muestran completos, sin redondear
+const m2 = n => `${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 5 })} m²`;
 const redondear = n => Math.round(Number(n) * 1e5) / 1e5;
 const suma = ns => redondear(ns.reduce((s, n) => s + (Number(n) || 0), 0));
 const fecha = v => new Date(v).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -84,6 +85,13 @@ const EVENTOS = {
   cancelada: 'Transferencia cancelada', operacion_fallida: 'Falló la operación en NetSuite'
 };
 const CAMBIOS = { sustituir: 'Cambiar lote', agregar: 'Agregar lote', quitar: 'Quitar lote', ajustar: 'Reducir m²' };
+
+/** "SKU · NOMBRE COMPLETO". Algunos nombres de NetSuite ya empiezan con el SKU: no se repite. */
+const articulo = ({ sku, descripcion }) => {
+  const nombre = String(descripcion || '').trim();
+  const limpio = nombre.toUpperCase().startsWith(`${sku.toUpperCase()} `) ? nombre.slice(sku.length).trim() : nombre;
+  return limpio ? `${sku} · ${limpio}` : sku;
+};
 
 const badge = estado => {
   const [texto, clase] = ESTADOS[estado] || [estado, 'neutro'];
@@ -263,7 +271,7 @@ function itemHTML(t) {
     <div>
       <span class="tr-folio">${esc(t.folio)}</span> <span class="tr-sub">${esc([t.to_tranid, t.if_tranid].filter(Boolean).join(' · '))}</span>
       <div class="tr-ruta">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</div>
-      <div class="tr-sub">${esc(t.lineas.map(l => `${l.sku}: ${m2(l.m2_solicitados)}`).join(' · '))}</div>
+      ${t.lineas.map(l => `<div class="tr-articulo">${esc(articulo(l))} <span class="tr-sub">${m2(l.m2_solicitados)}</span></div>`).join('')}
     </div>
     <div class="tr-derecha">
       ${badge(t.estado)}
@@ -319,6 +327,7 @@ function pintarNueva() {
     <div class="tr-acciones"><button class="btn btn-primary" data-accion="crear" ${n.lineas.length ? '' : 'disabled'}>Crear solicitud</button></div>`;
 }
 
+const articuloNuevo = sku => articulo(state.nueva.existencias.find(x => x.sku === sku));
 const disponibleNueva = sku => suma(state.nueva.existencias.filter(x => x.sku === sku).map(x => x.disponible));
 
 function lineaNuevaHTML(l, i) {
@@ -326,7 +335,7 @@ function lineaNuevaHTML(l, i) {
   const disponible = disponibleNueva(l.sku);
   return `<div class="tr-card">
     <div class="tr-linea-head">
-      <div><span class="tr-sku">${esc(l.sku)}</span><div class="tr-sub">${esc(lotes[0]?.descripcion)} · ${m2(disponible)} disponibles</div></div>
+      <div><span class="tr-sku">${esc(articuloNuevo(l.sku))}</span><div class="tr-sub">${m2(disponible)} disponibles</div></div>
       <button class="btn btn-ghost chico" data-accion="quitar-material" data-id="${i}">Quitar</button>
     </div>
     <div class="tr-campos" style="margin-top:12px">
@@ -368,20 +377,20 @@ function buscarArticulos(texto) {
   const { existencias, lineas } = state.nueva;
   const porSku = new Map();
   existencias.forEach(x => {
-    const a = porSku.get(x.sku) || { sku: x.sku, nombre: x.descripcion, m2: 0, lotes: 0 };
+    const a = porSku.get(x.sku) || { sku: x.sku, descripcion: x.descripcion, m2: 0, lotes: 0 };
     porSku.set(x.sku, { ...a, m2: a.m2 + x.disponible, lotes: a.lotes + 1 });
   });
   const palabras = sinAcentos(texto).split(/\s+/).filter(Boolean);
   return [...porSku.values()]
     .filter(a => !lineas.some(l => l.sku === a.sku))
-    .filter(a => { const t = sinAcentos(`${a.sku} ${a.nombre}`); return palabras.every(p => t.includes(p)); })
-    .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+    .filter(a => { const t = sinAcentos(`${a.sku} ${a.descripcion}`); return palabras.every(p => t.includes(p)); })
+    .sort((a, b) => String(a.descripcion).localeCompare(String(b.descripcion), 'es'));
 }
 
 function mostrarArticulos() {
   const lista = buscarArticulos($('nMaterial').value);
   $('nArticulos').innerHTML = lista.length ? lista.map((a, i) => `<li id="articulo_${i}" role="option" aria-selected="false" data-articulo="${esc(a.sku)}">
-      <span class="sku">${esc(a.sku)}</span><span class="nombre-articulo">${esc(a.nombre)}</span>
+      <span class="sku">${esc(a.sku)}</span><span class="nombre-articulo">${esc(articulo(a).replace(`${a.sku} · `, ''))}</span>
       <span class="tr-sub">${m2(a.m2)} · ${a.lotes} ${a.lotes === 1 ? 'lote' : 'lotes'}</span></li>`).join('')
     : '<li class="tr-sub" role="presentation">Ningún artículo disponible coincide.</li>';
   $('nArticulos').hidden = false;
@@ -431,11 +440,11 @@ async function crear() {
   if (!n.origen_id || !n.destino_id || !n.solicitado_por.trim()) return showToast('Completa origen, destino y quién la pidió', 'error');
   if (n.origen_id === n.destino_id) return showToast('El origen y el destino deben ser distintos', 'error');
   const sinM2 = n.lineas.find(l => !(Number(l.m2) > 0));
-  if (sinM2) return showToast(`Escribe la meta en m² de ${sinM2.sku}`, 'error');
+  if (sinM2) return showToast(`Escribe la meta en m² de ${articuloNuevo(sinM2.sku)}`, 'error');
   const sinPct = n.lineas.find(l => l.variacion_pct === '' || !(l.variacion_pct >= 0 && l.variacion_pct <= 100));
-  if (sinPct) return showToast(`Escribe el porcentaje de ${sinPct.sku}, de 0 a 100`, 'error');
+  if (sinPct) return showToast(`Escribe el porcentaje de ${articuloNuevo(sinPct.sku)}, de 0 a 100`, 'error');
   const demas = n.lineas.find(l => Number(l.m2) > disponibleNueva(l.sku) + 1e-5);
-  if (demas) return showToast(`${demas.sku} solo tiene ${m2(disponibleNueva(demas.sku))} disponibles`, 'error');
+  if (demas) return showToast(`${articuloNuevo(demas.sku)} solo tiene ${m2(disponibleNueva(demas.sku))} disponibles`, 'error');
   await ocupado('Creando solicitud…', async () => {
     try {
       const t = await api('/', {
@@ -532,8 +541,9 @@ function avisosHTML(t) {
   }
   if (t.sin_avance) html += '<div class="tr-aviso error">Esta transferencia no ha avanzado y mantiene material comprometido.</div>';
   if (t.estado === 'por_autorizar') {
+    const cual = sku => articulo(t.lineas.find(l => l.sku === sku));
     html += `<div class="tr-aviso alerta"><b>Supply Chain debe autorizar el carrito.</b> El material ya está apartado.<ul>${t.motivos_autorizacion.map(m => `<li>${esc(
-      m.tipo === 'cantidad' ? `${m.sku}: se apartaron ${m2(m.apartado)} de ${m2(m.solicitado)}` : `${m.sku}: no se usó el lote sugerido ${m.lotes.join(', ')}`)}</li>`).join('')}</ul></div>`;
+      m.tipo === 'cantidad' ? `${cual(m.sku)}: se apartaron ${m2(m.apartado)} de ${m2(m.solicitado)}` : `${cual(m.sku)}: no se usó el lote sugerido ${m.lotes.join(', ')}`)}</li>`).join('')}</ul></div>`;
   }
   // Por qué regresó: el último evento que no es un intento contra NetSuite
   const ultimo = t.eventos.filter(e => !e.evento.startsWith('operacion_')).at(-1);
@@ -585,7 +595,7 @@ function lineaHTML(t, l) {
   }
   return `<div class="tr-card" data-material="${l.id}">
     <div class="tr-linea-head">
-      <div><span class="tr-sku">${esc(l.sku)}</span><div class="tr-sub">${esc(l.descripcion)}</div></div>
+      <div><span class="tr-sku">${esc(articulo(l))}</span></div>
       <span class="tr-m2">${m2(total)} de ${m2(l.m2_solicitados)}</span>
     </div>
     <div data-avance="${l.id}">${avanceHTML(l, total)}</div>${cuerpo}</div>`;
@@ -615,7 +625,7 @@ function cambioHTML(t, c) {
     ajustar: () => `${original.lote}: ${m2(original.m2)} → ${m2(c.m2)}`
   }[c.tipo]();
   const puede = !t.operacion && (esSupply() || (state.rol === 'jefe_almacen' && c.decide === 'jefe_almacen'));
-  return `<div class="tr-aviso alerta"><b>${CAMBIOS[c.tipo]} · ${esc(linea.sku)}</b><br>${esc(que)}<br>Motivo: ${esc(c.motivo)}
+  return `<div class="tr-aviso alerta"><b>${CAMBIOS[c.tipo]} · ${esc(articulo(linea))}</b><br>${esc(que)}<br>Motivo: ${esc(c.motivo)}
     ${c.nuevo_lote_id ? `<br>El lote nuevo ya está apartado${original ? ' junto con el original' : ''} mientras se decide.` : ''}
     <br>${puede ? `<button class="btn btn-primary" data-accion="aprobar-cambio" data-id="${c.id}">Aprobar</button>
       <button class="btn btn-ghost" data-accion="rechazar-cambio" data-id="${c.id}">Rechazar</button>` : `Lo decide ${esc(ROLES[c.decide])}.`}</div>`;
@@ -677,7 +687,7 @@ function alternarLote(id) {
 
 const resumenCarritoHTML = t => t.lineas.map(l => {
   const puestos = disponiblesDe(l).filter(x => state.carrito.has(x.loteId));
-  return `<div class="tr-resumen"><div class="tr-linea-head"><span class="tr-sku">${esc(l.sku)}</span>
+  return `<div class="tr-resumen"><div class="tr-linea-head"><span class="tr-sku">${esc(articulo(l))}</span>
       <span class="tr-m2">${m2(totalCarrito(l))} de ${m2(l.m2_solicitados)}</span></div>
     ${puestos.length ? `<ul>${puestos.map(x => `<li><span class="nombre">${esc(x.lote)}</span><span class="tr-m2">${m2(state.carrito.get(x.loteId) || 0)}</span></li>`).join('')}</ul>`
       : '<p class="tr-sub">Sin lotes añadidos.</p>'}</div>`;
@@ -717,7 +727,7 @@ async function confirmar() {
   const ok = await pedir({
     titulo: 'Confirmar carrito', boton: 'Confirmar y apartar',
     texto: (lotes.length === 1 ? 'Se apartará 1 lote en la TO.' : `Se apartarán ${lotes.length} lotes en la TO.`) +
-      (fuera.length ? ` ${fuera.map(l => l.sku).join(', ')} queda fuera de la variación: Supply Chain tendrá que autorizarlo.` : '') +
+      (fuera.length ? ` ${fuera.map(articulo).join(', ')} queda fuera de la variación: Supply Chain tendrá que autorizarlo.` : '') +
       (omitidos.length ? ` No añadiste lo sugerido (${omitidos.map(x => x.lote).join(', ')}): también lo autoriza Supply Chain.` : '')
   });
   if (ok) await actuar('/confirmar', { lotes }, { texto: 'Apartando material…', netsuite: true, exito: 'Material apartado' });
@@ -742,7 +752,7 @@ window.addRecord = async function (qr) {
   if (x) {
     if (pendientesDe(t).some(c => c.original_id === x.id)) return showToast(`${x.lote} tiene un cambio por decidir`, 'error');
     const r = await pedir({
-      titulo: x.lote, boton: 'Guardar revisión', texto: `${x.linea.sku} · ${m2(x.m2)} en la transferencia. Si no coincide, ciérralo y usa "Reportar".`,
+      titulo: x.lote, boton: 'Guardar revisión', texto: `${articulo(x.linea)}: ${m2(x.m2)} en la transferencia. Si no coincide, ciérralo y usa "Reportar".`,
       campos: [{ nombre: 'placas', etiqueta: '¿Cuántas placas hay?', tipo: 'entero', valor: x.placas }]
     });
     if (r) await actuar(`/lotes/${x.id}/revisar`, { lote_escaneado: qr.lote, placas: r.placas }, { exito: `${x.lote} revisado` });
@@ -754,7 +764,7 @@ window.addRecord = async function (qr) {
   if (!linea) return showToast(`${qr.sku} no está en esta transferencia`, 'error');
   const cambiables = linea.lotes.filter(l => l.estado === 'apartado' && !pendientesDe(t).some(c => c.original_id === l.id));
   const r = await pedir({
-    titulo: `${qr.lote} no está en la transferencia`, boton: 'Proponer', texto: 'Puedes proponerlo. Quedará apartado mientras se decide.',
+    titulo: `${qr.lote} no está en la transferencia`, boton: 'Proponer', texto: `${articulo(linea)}. Puedes proponerlo. Quedará apartado mientras se decide.`,
     campos: [
       { nombre: 'original', etiqueta: '¿Qué quieres hacer?', tipo: 'opciones', opciones: [
         ...cambiables.map(l => ({ valor: l.id, texto: `Usarlo en lugar de ${l.lote} (${m2(l.m2)})` })), { valor: 'agregar', texto: 'Agregarlo' }] },
@@ -770,7 +780,7 @@ window.addRecord = async function (qr) {
 async function reportar(id) {
   const x = lotesDe(state.t, 'apartado').find(l => l.id === id);
   const que = await pedir({
-    titulo: `Reportar ${x.lote}`, boton: 'Continuar', texto: 'Para cambiarlo por otro lote, cierra este aviso y escanea el lote nuevo.',
+    titulo: `Reportar ${x.lote}`, boton: 'Continuar', texto: `${articulo(x.linea)}. Para cambiarlo por otro lote, cierra este aviso y escanea el lote nuevo.`,
     campos: [{ nombre: 'tipo', etiqueta: '¿Qué pasa?', tipo: 'opciones', opciones: [
       { valor: 'ajustar', texto: 'Hay menos m² de los que dice' }, { valor: 'quitar', texto: 'No está o no se puede llevar' }] }]
   });
