@@ -84,6 +84,10 @@ const EVENTOS = {
   if_creada: 'IF creada', en_riel: 'Material en riel', enviada: 'Transferencia enviada', incidencia: 'Incidencia',
   cancelada: 'Transferencia cancelada', operacion_fallida: 'Falló la operación en NetSuite'
 };
+const PENDIENTE = {
+  solicitada: 'Apartar lotes', por_autorizar: 'Autorizar carrito', en_revision: 'Revisar placas',
+  por_aprobar: 'Aprobar revisión', preparada: 'Llevar al riel', en_riel: 'Escanear la salida'
+};
 const CAMBIOS = { sustituir: 'Cambiar lote', agregar: 'Agregar lote', quitar: 'Quitar lote', ajustar: 'Reducir m²' };
 
 /** "SKU · NOMBRE COMPLETO". Algunos nombres de NetSuite ya empiezan con el SKU: no se repite. */
@@ -92,6 +96,18 @@ const articulo = ({ sku, descripcion }) => {
   const limpio = nombre.toUpperCase().startsWith(`${sku.toUpperCase()} `) ? nombre.slice(sku.length).trim() : nombre;
   return limpio ? `${sku} · ${limpio}` : sku;
 };
+
+/** Nombre completo arriba y SKU abajo, como en las demás tablas. */
+const articuloHTML = l => `<div class="tr-nombre">${esc(nombreDe(l))}</div>${nombreDe(l) === l.sku ? '' : `<div class="tr-clave">${esc(l.sku)}</div>`}`;
+
+const LUPA = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+
+function hace(v) {
+  const min = Math.floor((Date.now() - new Date(v)) / 60000);
+  if (min < 1) return 'hace un momento';
+  if (min < 60) return `hace ${min} min`;
+  return min < 48 * 60 ? `hace ${Math.floor(min / 60)} h` : `hace ${Math.floor(min / 1440)} días`;
+}
 
 const badge = estado => {
   const [texto, clase] = ESTADOS[estado] || [estado, 'neutro'];
@@ -107,7 +123,9 @@ const state = {
   disponibles: null,  // lotes para armar el carrito
   carrito: new Map(), // loteId -> m² (texto del campo)
   filtro: { texto: '', linea: '' }, // búsqueda de lotes del Jefe
-  nueva: null
+  nueva: null,
+  lista: { filas: [], texto: '', elegida: null },
+  rev: null           // paso abierto de la revisión física (ver REVISIÓN FÍSICA)
 };
 const es = (...roles) => roles.includes(state.rol) || state.rol === 'admin';
 const esSupply = () => es('supply_chain');
@@ -219,13 +237,14 @@ async function actuar(ruta, cuerpo, { texto = 'Guardando…', netsuite = false, 
     } catch (e) {
       showToast(e.message, 'error');
     }
-    await abrirDetalle(id, { conservarCarrito: !bien });
+    // Desde el panel de la lista se sigue en la lista
+    await (location.hash.slice(1) ? abrirDetalle(id, { conservarCarrito: !bien }) : abrirLista({ silencioso: true }));
   }, netsuite);
   return bien;
 }
 
 // =================== LISTA ===================
-const TABS = [['pendientes', 'Por atender'], ['abiertas', 'Abiertas'], ['enviada', 'Enviadas'], ['cancelada', 'Canceladas']];
+const TABS = [['pendientes', 'Te toca'], ['abiertas', 'Abiertas'], ['enviada', 'Enviadas'], ['cancelada', 'Canceladas']];
 
 async function abrirLista({ silencioso = false } = {}) {
   const mio = ++turno;
@@ -247,39 +266,124 @@ const errorCarga = msg => `<div class="tr-aviso error" role="alert">${esc(msg)}<
 
 function pintarLista(abiertas, otras) {
   const { transferencias, pendientes, activa } = abiertas;
+  const { lista } = state;
   const tabs = TABS.filter(([id]) => id !== 'pendientes' || state.rol !== 'admin');
   const cuenta = { pendientes, abiertas: transferencias.length };
-  const filas = otras ? otras.transferencias
-    : state.tab === 'pendientes' ? transferencias.filter(t => t.pendiente_de.includes(state.rol)) : transferencias;
   // Lo detenido va primero
-  filas.sort((a, b) => b.sin_avance - a.sin_avance);
-  const vacio = state.tab === 'pendientes' ? 'No tienes transferencias por atender.' : 'No hay transferencias aquí.';
+  lista.filas = (otras ? otras.transferencias
+    : state.tab === 'pendientes' ? transferencias.filter(t => t.pendiente_de.includes(state.rol)) : transferencias)
+    .sort((a, b) => b.sin_avance - a.sin_avance);
+  const escribiendo = document.activeElement?.id === 'buscarTransferencia';
 
+  vistaAncha('lista');
   $('vista').innerHTML = `
-    <div class="tr-barra">
-      <div class="casos-tabs" role="tablist">${tabs.map(([id, nombre]) => `
-        <button class="casos-tab${id === state.tab ? ' active' : ''}" role="tab" aria-selected="${id === state.tab}" data-accion="tab" data-id="${id}">${nombre}${cuenta[id] !== undefined ? `<span class="tab-count">${cuenta[id]}</span>` : ''}</button>`).join('')}
+    <section class="search-bar">
+      <div class="mode-switch" role="group" aria-label="Transferencias">${tabs.map(([id, nombre]) => `
+        <button class="switch-btn${id === state.tab ? ' active' : ''}" aria-pressed="${id === state.tab}" data-accion="tab" data-id="${id}">${nombre}${cuenta[id] !== undefined ? ` <span class="count-badge">${cuenta[id]}</span>` : ''}</button>`).join('')}
       </div>
-      ${esSupply() && activa ? '<a class="btn btn-primary" href="#nueva" style="text-decoration:none">+ Nueva solicitud</a>' : ''}
-    </div>
+      <div class="search-input-wrap">${LUPA}<input id="buscarTransferencia" type="text" autocomplete="off" aria-label="Buscar transferencias" placeholder="Buscar por folio, artículo o almacén" value="${esc(lista.texto)}" /></div>
+      ${esSupply() && activa ? '<a class="btn btn-primary" href="#nueva">+ Nueva solicitud</a>' : ''}
+    </section>
     ${activa ? '' : '<div class="tr-aviso alerta">El módulo está desactivado: no se pueden crear transferencias, pero sí terminar o cancelar las abiertas.</div>'}
-    ${filas.length ? filas.map(itemHTML).join('') : `<div class="empty-state">${vacio}</div>`}`;
+    <div class="etiquetas-layout">
+      <section class="results-card">
+        <div class="card-head"><div class="card-title">${{ pendientes: 'Esperan tu respuesta', abiertas: 'Transferencias abiertas', enviada: 'Enviadas', cancelada: 'Canceladas' }[state.tab]} <span class="count-badge" id="cuentaLista"></span></div></div>
+        <div class="table-wrap"><table class="tr-tabla">
+          <thead><tr><th>Folio</th><th>Ruta</th><th>Artículo</th><th>${otras ? 'Estado' : 'Qué falta'}</th></tr></thead>
+          <tbody id="filasLista"></tbody>
+        </table></div>
+      </section>
+      <aside class="cart-card" id="panelLista" aria-label="Resumen de la transferencia"></aside>
+    </div>`;
+  if (escribiendo) {
+    const b = $('buscarTransferencia');
+    b.focus();
+    b.setSelectionRange(b.value.length, b.value.length);
+  }
+  pintarFilas();
 }
 
-function itemHTML(t) {
-  const espera = t.pendiente_de.map(r => ROLES[r]).join(' o ');
-  return `<a class="tr-card tr-item" href="#${t.id}">
-    <div>
-      <span class="tr-folio">${esc(t.folio)}</span> <span class="tr-sub">${esc([t.to_tranid, t.if_tranid].filter(Boolean).join(' · '))}</span>
-      <div class="tr-ruta">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</div>
-      ${t.lineas.map(l => `<div class="tr-articulo">${esc(articulo(l))} <span class="tr-sub">${m2(l.m2_solicitados)}</span></div>`).join('')}
+/** Qué sigue en esa transferencia, dicho como acción. */
+function queFalta(t) {
+  if (t.operacion) return 'Terminar en NetSuite';
+  const [cambio] = pendientesDe(t);
+  return cambio ? `Decidir: ${CAMBIOS[cambio.tipo].toLowerCase()}` : PENDIENTE[t.estado];
+}
+
+function pintarFilas() {
+  const { lista } = state;
+  const palabras = sinAcentos(lista.texto).split(/\s+/).filter(Boolean);
+  const filas = lista.filas.filter(t => {
+    const v = sinAcentos([t.folio, t.to_tranid, t.if_tranid, t.origen_nombre, t.destino_nombre, t.solicitado_por, ...t.lineas.map(articulo)].join(' '));
+    return palabras.every(p => v.includes(p));
+  });
+  state.t = filas.find(t => t.id === lista.elegida) || filas[0] || null;
+  $('cuentaLista').textContent = filas.length;
+  $('filasLista').innerHTML = filas.length ? filas.map(t => {
+    const mio = t.pendiente_de.includes(state.rol);
+    const espera = t.pendiente_de.map(r => ROLES[r]).join(' o ');
+    const falta = queFalta(t);
+    return `<tr class="${t === state.t ? 'elegida' : ''}" data-accion="elegir" data-id="${t.id}">
+      <td><button class="tr-folio" data-accion="elegir" data-id="${t.id}" aria-current="${t === state.t}">${esc(t.folio)}</button></td>
+      <td class="tr-ruta">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</td>
+      <td>${articuloHTML(t.lineas[0])}${t.lineas.length > 1 ? `<div class="tr-sub">y ${t.lineas.length - 1} más</div>` : ''}</td>
+      <td>${falta ? `<span class="caso-badge ${t.operacion ? 'rechazado' : mio ? 'pendiente' : 'curso'}">${esc(falta)}</span>` : badge(t.estado)}
+        ${t.sin_avance ? '<span class="caso-badge rechazado">Sin avance</span>' : ''}
+        <div class="tr-sub">${!mio && espera ? `${esc(espera)} · ` : ''}<span title="${fecha(t.ultimo_avance_at)}">${hace(t.ultimo_avance_at)}</span></div></td></tr>`;
+  }).join('') : `<tr><td colspan="4"><div class="empty-state">${palabras.length ? 'Sin resultados. Ajusta la búsqueda.'
+    : state.tab === 'pendientes' ? 'No tienes transferencias por atender.' : 'No hay transferencias aquí.'}</div></td></tr>`;
+  pintarPanel();
+}
+
+/** Resumen de la transferencia elegida, con la decisión que le toca a este rol. */
+function pintarPanel() {
+  const { t } = state;
+  if (!t) { $('panelLista').innerHTML = '<div class="cart-empty">Elige una transferencia para ver su resumen.</div>'; return; }
+  const decide = !t.operacion && esSupply() ? {
+    por_autorizar: ['autorizar', 'Autorizar carrito', 'devolver-carrito', 'Devolver al Jefe'],
+    por_aprobar: ['aprobar', 'Aprobar y crear IF', 'devolver-revision', 'Devolver']
+  }[t.estado] : null;
+  const decidible = pendientesDe(t).some(c => puedeDecidir(t, c));
+  const sigue = t.pendiente_de.includes(state.rol) && !decide && !decidible && !t.operacion;
+  $('panelLista').innerHTML = `
+    <div class="card-head"><div class="card-title">${esc(t.folio)}</div>${badge(t.estado)}</div>
+    <div class="cart-list tr-panel">
+      <div><div class="tr-ruta grande">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</div>
+        <div class="tr-sub">Pidió: ${esc(t.solicitado_por)}${[t.to_tranid, t.if_tranid].filter(Boolean).map(x => ` · ${esc(x)}`).join('')}</div>
+        ${t.notas ? `<div class="tr-sub">Notas: ${esc(t.notas)}</div>` : ''}
+        ${t.motivo_cancelacion ? `<div class="tr-sub">Motivo de cancelación: ${esc(t.motivo_cancelacion)}</div>` : ''}</div>
+      ${avisosHTML(t)}
+      ${pendientesDe(t).map(c => cambioHTML(t, c)).join('')}
+      ${pendientesDe(t).length ? '' : t.lineas.map(l => `<div>${articuloHTML(l)}
+        <div class="tr-dato"><span class="tr-sub">${l.m2_apartados ? 'Apartado' : 'Meta'}</span><span class="tr-m2">${l.m2_apartados ? `${m2(l.m2_apartados)} de ` : ''}${m2(l.m2_solicitados)}</span></div>
+        ${l.m2_apartados ? avanceHTML(l, l.m2_apartados) : `<div class="tr-sub">Variación ${variacionTexto(l)}</div>`}</div>`).join('')}
     </div>
-    <div class="tr-derecha">
-      ${badge(t.estado)}
-      ${t.operacion ? '<span class="caso-badge rechazado">NetSuite pendiente</span>' : ''}
-      ${t.sin_avance ? '<span class="caso-badge rechazado">Sin avance</span>' : ''}
-      <span class="tr-sub">${espera ? `Espera a ${esc(espera)} · ` : ''}${fecha(t.ultimo_avance_at)}</span>
-    </div></a>`;
+    <div class="cart-footer tr-pie">
+      ${decide ? `<button class="btn btn-primary btn-wide" data-accion="${decide[0]}">${decide[1]}</button>
+        <button class="btn btn-ghost" data-accion="${decide[2]}">${decide[3]}</button>` : ''}
+      <a class="btn ${sigue ? 'btn-primary btn-wide' : 'btn-secondary'}" href="#${t.id}">${sigue ? PENDIENTE[t.estado] : 'Ver todo'}</a>
+    </div>`;
+}
+
+function elegir(id) {
+  // En pantallas angostas no hay panel: se abre completa
+  if (!$('panelLista').offsetParent) { location.hash = `#${id}`; return; }
+  state.lista.elegida = Number(id);
+  conFoco(pintarFilas);
+}
+
+/** Redibuja sin perder el botón que tenía el foco. */
+function conFoco(f) {
+  const { accion, id } = document.activeElement?.dataset || {};
+  f();
+  if (accion) [...document.querySelectorAll(`button[data-accion="${accion}"]`)].find(b => b.dataset.id === id)?.focus({ preventScroll: true });
+}
+
+/** Las vistas con tabla y panel usan todo el ancho; css/transferencias.css ajusta cada una. */
+function vistaAncha(nombre = '') {
+  const main = document.querySelector('.tr-main');
+  main.dataset.vista = nombre;
+  main.classList.toggle('tr-ancho', ['lista', 'nueva', 'armar'].includes(nombre));
 }
 
 // =================== SOLICITUD NUEVA ===================
@@ -294,74 +398,165 @@ async function abrirNueva() {
     return;
   }
   if (mio !== turno) return;
-  state.nueva = { solicitado_por: '', origen_id: '', destino_id: '', notas: '', lineas: [], existencias: [] };
+  state.nueva = { solicitado_por: '', origen_id: '', destino_id: '', notas: '', lineas: [], existencias: [], activa: 0, texto: '', soloSugeridos: false };
   pintarNueva();
 }
 
+/** Artículo por artículo a la izquierda; a la derecha, una tarjeta por artículo y nunca lote por lote. */
 function pintarNueva() {
   const n = state.nueva;
   const opciones = sel => `<option value="">Elige…</option>${state.catalogos.ubicaciones
     .map(u => `<option value="${esc(u.id)}"${u.id === sel ? ' selected' : ''}>${esc(u.nombre)}</option>`).join('')}`;
+  vistaAncha('nueva');
   $('vista').innerHTML = `
     <div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>
-    <div class="tr-card">
-      <h2>Nueva solicitud</h2>
-      <div class="tr-campos">
-        <div class="form-field"><label for="nOrigen">Origen <span class="req">*</span></label><select id="nOrigen" data-nueva="origen_id">${opciones(n.origen_id)}</select></div>
-        <div class="form-field"><label for="nDestino">Destino <span class="req">*</span></label><select id="nDestino" data-nueva="destino_id">${opciones(n.destino_id)}</select></div>
-        <div class="form-field"><label for="nQuien">Quién la pidió <span class="req">*</span></label><input id="nQuien" type="text" data-nueva="solicitado_por" value="${esc(n.solicitado_por)}" /></div>
-        <div class="form-field"><label for="nNotas">Notas</label><input id="nNotas" type="text" data-nueva="notas" value="${esc(n.notas)}" /></div>
-      </div>
-    </div>
-    ${n.lineas.map(lineaNuevaHTML).join('')}
-    <div class="tr-card">
-      <div class="form-field">
-        <label for="nMaterial">Agregar artículo</label>
-        <div class="tr-buscador">
-          <input id="nMaterial" type="text" role="combobox" autocomplete="off" aria-expanded="false" aria-controls="nArticulos" aria-autocomplete="list"
-            ${n.existencias.length ? 'placeholder="Busca por SKU o nombre"' : 'disabled placeholder="Primero elige el origen"'} />
+    <section class="search-bar tr-datos-nueva">
+      <label>Sale de <select id="nOrigen" class="filter-select">${opciones(n.origen_id)}</select></label>
+      <span aria-hidden="true">→</span>
+      <label>Llega a <select id="nDestino" class="filter-select" data-nueva="destino_id">${opciones(n.destino_id)}</select></label>
+      <label class="crece">La pidió <input type="text" data-nueva="solicitado_por" value="${esc(n.solicitado_por)}" /></label>
+      <label class="crece">Notas <input type="text" data-nueva="notas" placeholder="Opcional" value="${esc(n.notas)}" /></label>
+    </section>
+    <div class="etiquetas-layout">
+      <div class="tr-columna">
+        <div class="search-bar tr-buscador">
+          <div class="search-input-wrap">${LUPA}<input id="nMaterial" type="text" role="combobox" autocomplete="off" aria-label="Agregar artículo" aria-expanded="false" aria-controls="nArticulos" aria-autocomplete="list"
+            ${n.existencias.length ? 'placeholder="Agregar artículo: escribe el SKU o el nombre"' : `disabled placeholder="${n.origen_id ? 'No hay material disponible en ese almacén' : 'Primero elige de dónde sale'}"`} /></div>
           <ul id="nArticulos" class="tr-articulos" role="listbox" aria-label="Artículos disponibles" hidden></ul>
         </div>
-        <div class="form-hint">Solo aparecen artículos con m² disponibles en el origen (lo apartado o comprometido no cuenta).</div>
+        <section class="results-card" id="articuloAbierto"></section>
       </div>
-    </div>
-    <div class="tr-acciones"><button class="btn btn-primary" data-accion="crear" ${n.lineas.length ? '' : 'disabled'}>Crear solicitud</button></div>`;
+      <aside class="cart-card" aria-label="Tu solicitud">
+        <div class="card-head"><div class="card-title">Tu solicitud <span class="count-badge">${n.lineas.length}</span></div></div>
+        <div class="cart-list" id="tarjetas"></div>
+        <div class="cart-footer">
+          <div class="cart-total"><span class="cart-total-label">Meta total</span><span class="cart-total-value" id="metaTotal"></span><span class="cart-total-unit">m²</span></div>
+          <div class="tr-dato"><span class="tr-sub">Sugerido</span><span class="tr-sub" id="sugeridoTotal"></span></div>
+          <button class="btn btn-primary btn-wide" data-accion="crear" ${n.lineas.length ? '' : 'disabled'}>Crear solicitud</button>
+        </div>
+      </aside>
+    </div>`;
+  pintarArticulo();
 }
 
 const articuloNuevo = sku => articulo(state.nueva.existencias.find(x => x.sku === sku));
-const disponibleNueva = sku => suma(state.nueva.existencias.filter(x => x.sku === sku).map(x => x.disponible));
+const lotesNueva = sku => state.nueva.existencias.filter(x => x.sku === sku);
+const disponibleNueva = sku => suma(lotesNueva(sku).map(x => x.disponible));
 
-function lineaNuevaHTML(l, i) {
-  const lotes = state.nueva.existencias.filter(x => x.sku === l.sku);
-  const disponible = disponibleNueva(l.sku);
-  return `<div class="tr-card">
-    <div class="tr-linea-head">
-      <div><span class="tr-sku">${esc(articuloNuevo(l.sku))}</span><div class="tr-sub">${m2(disponible)} disponibles</div></div>
-      <button class="btn btn-ghost chico" data-accion="quitar-material" data-id="${i}">Quitar</button>
+/** El artículo abierto: meta, porcentaje, cuánto llevan los sugeridos y sus lotes. */
+function pintarArticulo() {
+  const n = state.nueva;
+  const l = n.lineas[n.activa];
+  if (!l) {
+    $('articuloAbierto').innerHTML = `<div class="cart-empty">${n.existencias.length ? 'Escribe arriba el SKU o el nombre del artículo que vas a enviar.'
+      : n.origen_id ? 'Ese almacén no tiene material disponible.' : 'Elige de dónde sale el material para ver lo disponible.'}</div>`;
+    return refrescarNueva();
+  }
+  $('articuloAbierto').innerHTML = `
+    <div class="tr-abierto">
+      <div class="tr-linea-head"><div class="tr-titulo">${articuloHTML(lotesNueva(l.sku)[0])}</div>
+        <button class="btn btn-ghost" data-accion="quitar-material" data-id="${n.activa}">Quitar artículo</button></div>
+      <div class="tr-meta">
+        <label>Meta, m² <input id="nMeta" type="number" min="0" step="any" inputmode="decimal" data-campo="m2" value="${esc(l.m2)}" /></label>
+        <label>Variación, ± % <input type="number" min="0" max="100" step="any" inputmode="decimal" data-campo="variacion_pct" value="${esc(l.variacion_pct)}" /></label>
+        <div class="tr-medidor">
+          <div class="tr-dato"><span id="mSugerido"></span><span class="tr-sub">${m2(disponibleNueva(l.sku))} disponibles</span></div>
+          <div class="tr-avance" id="mBarra"><i></i></div>
+          <div id="mAviso" aria-live="polite"></div>
+        </div>
+      </div>
     </div>
-    <div class="tr-campos" style="margin-top:12px">
-      <div class="form-field"><label for="nM2_${i}">Meta en m² <span class="req">*</span></label><input id="nM2_${i}" type="number" min="0" max="${disponible}" step="any" inputmode="decimal" data-linea="${i}" data-campo="m2" value="${esc(l.m2)}" /></div>
-      <div class="form-field"><label for="nVar_${i}">Porcentaje de variación (±) <span class="req">*</span></label><input id="nVar_${i}" type="number" min="0" max="100" step="any" inputmode="decimal" data-linea="${i}" data-campo="variacion_pct" value="${esc(l.variacion_pct)}" /></div>
+    <div class="tr-filtro">
+      <div class="mode-switch" role="group" aria-label="Lotes">
+        <button class="switch-btn" data-accion="ver-lotes" data-id="todos">Todos los lotes (${lotesNueva(l.sku).length})</button>
+        <button class="switch-btn" data-accion="ver-lotes" data-id="sugeridos"><span>Sugeridos (<span id="cuentaSugeridos"></span>)</span></button>
+      </div>
+      <div class="search-input-wrap">${LUPA}<input id="buscarLoteNueva" type="text" autocomplete="off" aria-label="Buscar lote" placeholder="Buscar lote" value="${esc(n.texto)}" /></div>
     </div>
-    <details ${l.lotes.size ? 'open' : ''}>
-      <summary class="tr-sub" style="cursor:pointer;padding:8px 0">Sugerir lotes (opcional) · ${lotes.length} disponibles</summary>
-      <ul class="tr-lotes lista">${lotes.map(x => loteElegibleHTML(x, l.lotes, `data-sugerido="${i}"`)).join('')}</ul>
-    </details></div>`;
+    <div class="table-wrap"><table class="tr-tabla">
+      <thead><tr><th>Lote</th><th class="num">Disponible</th><th class="num">Sugerir, m²</th><th class="num"><span class="sr-only">Acción</span></th></tr></thead>
+      <tbody id="lotesNueva"></tbody></table></div>`;
+  pintarLotesNueva();
 }
 
-/** Renglón con casilla y m² para sugerir un lote. */
-function loteElegibleHTML(x, elegidos, atributo) {
-  const puesto = elegidos.has(x.loteId);
-  return `<li class="tr-lote">
-    <label><input type="checkbox" ${atributo} data-lote="${esc(x.loteId)}" ${puesto ? 'checked' : ''} />
-      <span><span class="nombre">${esc(x.lote)}</span><br><span class="tr-sub">${m2(x.disponible)} disponibles</span></span></label>
-    <input class="tr-num" type="number" min="0" step="any" inputmode="decimal" aria-label="m² de ${esc(x.lote)}" ${atributo} data-lote-m2="${esc(x.loteId)}"
-      value="${esc(puesto ? elegidos.get(x.loteId) : x.disponible)}" ${puesto ? '' : 'disabled'} /></li>`;
+function pintarLotesNueva() {
+  const n = state.nueva;
+  const l = n.lineas[n.activa];
+  const texto = sinAcentos(n.texto).trim();
+  const filas = lotesNueva(l.sku).filter(x => (!n.soloSugeridos || l.lotes.has(x.loteId)) && sinAcentos(x.lote).includes(texto))
+    .sort((a, b) => a.lote.localeCompare(b.lote, 'es', { numeric: true }));
+  document.querySelectorAll('[data-accion="ver-lotes"]').forEach(b => {
+    const si = (b.dataset.id === 'sugeridos') === n.soloSugeridos;
+    b.classList.toggle('active', si);
+    b.setAttribute('aria-pressed', si);
+  });
+  $('lotesNueva').innerHTML = filas.length ? filas.map(x => {
+    const puesto = l.lotes.has(x.loteId);
+    return `<tr><td class="lote-cell">${esc(x.lote)}</td><td class="num">${m2(x.disponible)}</td>
+      <td class="num">${puesto ? `<input class="tr-num" type="number" min="0" max="${x.disponible}" step="any" inputmode="decimal" aria-label="m² sugeridos de ${esc(x.lote)}" data-lote-m2="${esc(x.loteId)}" value="${esc(l.lotes.get(x.loteId))}" />` : '<span class="tr-sub" aria-hidden="true">–</span>'}</td>
+      <td class="num"><button class="btn-agregar${puesto ? ' agregado' : ''}" data-accion="sugerir" data-id="${esc(x.loteId)}" aria-label="${puesto ? 'Quitar' : 'Sugerir'} ${esc(x.lote)}">${puesto ? 'Quitar' : '+ Sugerir'}</button></td></tr>`;
+  }).join('') : `<tr><td colspan="4"><div class="empty-state">${texto ? 'Ningún lote coincide.' : 'Sugerir es opcional: si no eliges lotes, el Jefe decide.'}</div></td></tr>`;
+  refrescarNueva();
+}
+
+/** Cuánto llevan los sugeridos de un artículo y qué decir al respecto. */
+function resumenNueva(l) {
+  const total = suma([...l.lotes.values()]);
+  const meta = Number(l.m2) || 0;
+  const margen = meta * (Number(l.variacion_pct) || 0) / 100;
+  const [min, max] = [redondear(meta - margen), redondear(meta + margen)];
+  const excedido = lotesNueva(l.sku).find(x => Number(l.lotes.get(x.loteId)) > x.disponible + 1e-5);
+  const mal = meta > disponibleNueva(l.sku) + 1e-5 || Boolean(excedido) || (meta > 0 && total > max + 1e-5);
+  const ok = !mal && meta > 0 && total >= min - 1e-5;
+  const aviso = !meta ? 'Escribe la meta en m².'
+    : meta > disponibleNueva(l.sku) + 1e-5 ? 'La meta es mayor que lo disponible.'
+      : excedido ? `${excedido.lote} solo tiene ${m2(excedido.disponible)}.`
+        : !l.lotes.size ? `Sugerir es opcional. El Jefe apartará de ${m2(min)} a ${m2(max)}.`
+          : mal ? `Te pasas ${m2(total - max)} del máximo, ${m2(max)}.`
+            : ok ? `Meta cubierta. Se acepta de ${m2(min)} a ${m2(max)}.`
+              : `Faltan ${m2(meta - total)}. Los completa el Jefe si no sugieres más.`;
+  return { total, meta, aviso, clase: mal ? ' mal' : ok ? ' ok' : '', ancho: meta ? Math.min(100, total / meta * 100) : 0 };
+}
+
+/** Actualiza el medidor y las tarjetas sin tocar los campos, para no perder el foco. */
+function refrescarNueva() {
+  const n = state.nueva;
+  const todos = n.lineas.map(resumenNueva);
+  const r = todos[n.activa];
+  if (r) {
+    $('mSugerido').innerHTML = `<b>${m2(r.total).replace(' m²', '')}</b> de ${m2(r.meta)} sugeridos`;
+    $('mBarra').className = `tr-avance${r.clase}`;
+    $('mBarra').firstElementChild.style.width = `${r.ancho}%`;
+    $('mAviso').textContent = r.aviso;
+    $('mAviso').className = r.clase === ' mal' ? 'tr-mal' : '';
+    $('cuentaSugeridos').textContent = n.lineas[n.activa].lotes.size;
+  }
+  $('tarjetas').innerHTML = n.lineas.map((l, i) => `<button class="tr-tarjeta" data-accion="abrir-material" data-id="${i}" aria-pressed="${i === n.activa}">
+      <span>${articuloHTML(lotesNueva(l.sku)[0]).replaceAll('div', 'span')}</span>
+      <span class="tr-dato"><b>${todos[i].meta ? m2(todos[i].meta) : 'Sin meta'}</b><span class="tr-sub">± ${esc(l.variacion_pct || 0)} %</span></span>
+      <span class="tr-avance${todos[i].clase}"><i style="width:${todos[i].ancho}%"></i></span>
+      <span class="tr-sub">${l.lotes.size ? `${l.lotes.size} ${l.lotes.size === 1 ? 'lote sugerido' : 'lotes sugeridos'}, ${m2(todos[i].total)}` : 'Sin sugerencias: elige el Jefe'}</span></button>`).join('')
+    || '<div class="cart-empty">Aquí verás un resumen de cada artículo.</div>';
+  const lotes = n.lineas.reduce((c, l) => c + l.lotes.size, 0);
+  $('metaTotal').textContent = m2(suma(todos.map(x => x.meta))).replace(' m²', '');
+  $('sugeridoTotal').textContent = `${m2(suma(todos.map(x => x.total)))} en ${lotes} ${lotes === 1 ? 'lote' : 'lotes'}`;
+}
+
+function abrirMaterial(i) {
+  Object.assign(state.nueva, { activa: i, texto: '', soloSugeridos: false });
+  conFoco(pintarArticulo);
+}
+
+function sugerir(id) {
+  const n = state.nueva;
+  const { lotes, sku } = n.lineas[n.activa];
+  if (!lotes.delete(id)) lotes.set(id, lotesNueva(sku).find(x => x.loteId === id).disponible);
+  conFoco(pintarLotesNueva);
 }
 
 async function cambiarOrigen(id) {
   const n = state.nueva;
-  Object.assign(n, { origen_id: id, lineas: [], existencias: [] });
+  Object.assign(n, { origen_id: id, lineas: [], existencias: [], activa: 0 });
   if (id) {
     await ocupado('Consultando existencias…', async () => {
       try { n.existencias = (await api(`/existencias?origenId=${encodeURIComponent(id)}`)).lotes; } catch (e) { showToast(e.message, 'error'); }
@@ -432,20 +627,27 @@ function teclaArticulos(e) {
 function agregarMaterial(sku) {
   const n = state.nueva;
   n.lineas.push({ sku, m2: '', variacion_pct: state.catalogos.variacion_pct, lotes: new Map() });
+  Object.assign(n, { activa: n.lineas.length - 1, texto: '', soloSugeridos: false });
   pintarNueva();
-  $(`nM2_${n.lineas.length - 1}`).focus();
+  $('nMeta').focus();
 }
 
 async function crear() {
   const n = state.nueva;
   if (!n.origen_id || !n.destino_id || !n.solicitado_por.trim()) return showToast('Completa origen, destino y quién la pidió', 'error');
   if (n.origen_id === n.destino_id) return showToast('El origen y el destino deben ser distintos', 'error');
+  // El error abre el artículo que hay que corregir
+  const falta = (l, msg) => { abrirMaterial(n.lineas.indexOf(l)); showToast(msg, 'error'); };
   const sinM2 = n.lineas.find(l => !(Number(l.m2) > 0));
-  if (sinM2) return showToast(`Escribe la meta en m² de ${articuloNuevo(sinM2.sku)}`, 'error');
+  if (sinM2) return falta(sinM2, `Escribe la meta en m² de ${articuloNuevo(sinM2.sku)}`);
   const sinPct = n.lineas.find(l => l.variacion_pct === '' || !(l.variacion_pct >= 0 && l.variacion_pct <= 100));
-  if (sinPct) return showToast(`Escribe el porcentaje de ${articuloNuevo(sinPct.sku)}, de 0 a 100`, 'error');
+  if (sinPct) return falta(sinPct, `Escribe el porcentaje de ${articuloNuevo(sinPct.sku)}, de 0 a 100`);
   const demas = n.lineas.find(l => Number(l.m2) > disponibleNueva(l.sku) + 1e-5);
-  if (demas) return showToast(`${articuloNuevo(demas.sku)} solo tiene ${m2(disponibleNueva(demas.sku))} disponibles`, 'error');
+  if (demas) return falta(demas, `${articuloNuevo(demas.sku)} solo tiene ${m2(disponibleNueva(demas.sku))} disponibles`);
+  for (const l of n.lineas) {
+    const x = lotesNueva(l.sku).find(y => l.lotes.has(y.loteId) && !(Number(l.lotes.get(y.loteId)) > 0 && Number(l.lotes.get(y.loteId)) <= y.disponible + 1e-5));
+    if (x) return falta(l, `Revisa los m² sugeridos de ${x.lote}: tiene ${m2(x.disponible)} disponibles`);
+  }
   await ocupado('Creando solicitud…', async () => {
     try {
       const t = await api('/', {
@@ -465,12 +667,13 @@ async function crear() {
 // =================== DETALLE ===================
 async function abrirDetalle(id, { conservarCarrito = false } = {}) {
   const mio = ++turno;
-  if (state.t?.id !== id) { $('vista').innerHTML = '<div class="loading-inline">Cargando transferencia…</div>'; $('vistaExtra').innerHTML = ''; }
+  // La lista guarda la transferencia sin su historial
+  if (state.t?.id !== id || !state.t.eventos) { $('vista').innerHTML = '<div class="loading-inline">Cargando transferencia…</div>'; $('vistaExtra').innerHTML = ''; }
   try {
     const t = await api(`/${id}`);
     if (mio !== turno) return;
     state.t = t;
-    if (!conservarCarrito) { state.carrito = new Map(); state.disponibles = null; state.filtro = { texto: '', linea: '' }; }
+    if (!conservarCarrito) { state.carrito = new Map(); state.disponibles = null; state.filtro = { texto: '', linea: '' }; state.rev = null; }
     pintarDetalle();
     if (t.estado === 'solicitada' && esJefe() && !t.operacion && !state.disponibles) await cargarDisponibles(mio);
   } catch (e) {
@@ -505,6 +708,8 @@ function pintarDetalle() {
   const libre = !t.operacion;
   const armando = libre && t.estado === 'solicitada' && esJefe();
   const revisando = libre && t.estado === 'en_revision' && esAlmacen();
+  vistaAncha(armando ? 'armar' : '');
+  if (revisando) return pintarRevision();
   $('vista').innerHTML = `
     <div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>
     ${encabezadoHTML(t)}${avisosHTML(t)}
@@ -513,9 +718,8 @@ function pintarDetalle() {
     ${pendientesDe(t).map(c => cambioHTML(t, c)).join('')}
     ${armando ? armarHTML(t) : t.lineas.map(l => lineaHTML(t, l)).join('')}
     ${historialHTML(t)}`;
-  document.querySelector('.tr-main').classList.toggle('tr-ancho', armando);
   if (armando) { pintarLotes(); pintarCarrito(); }
-  mostrarLector(revisando);
+  mostrarLector(false);
 }
 
 function encabezadoHTML(t) {
@@ -548,7 +752,7 @@ function avisosHTML(t) {
       m.tipo === 'cantidad' ? `${cual(m.sku)}: se apartaron ${m2(m.apartado)} de ${m2(m.solicitado)}` : `${cual(m.sku)}: no se usó el lote sugerido ${m.lotes.join(', ')}`)}</li>`).join('')}</ul></div>`;
   }
   // Por qué regresó: el último evento que no es un intento contra NetSuite
-  const ultimo = t.eventos.filter(e => !e.evento.startsWith('operacion_')).at(-1);
+  const ultimo = (t.eventos || []).filter(e => !e.evento.startsWith('operacion_')).at(-1);
   if (['carrito_devuelto', 'revision_devuelta', 'incidencia'].includes(ultimo?.evento)) {
     html += `<div class="tr-aviso alerta"><b>${EVENTOS[ultimo.evento]}:</b> ${esc(ultimo.datos.comentario || ultimo.datos.motivo)}</div>`;
   }
@@ -559,13 +763,6 @@ function accionesHTML(t) {
   const b = (accion, texto, clase = 'btn-primary') => `<button class="btn ${clase}" data-accion="${accion}">${texto}</button>`;
   const botones = [];
   if (t.estado === 'por_autorizar' && esSupply()) botones.push(b('autorizar', 'Autorizar carrito'), b('devolver-carrito', 'Devolver al Jefe', 'btn-ghost'));
-  if (t.estado === 'en_revision' && esAlmacen()) {
-    const lotes = lotesDe(t, 'apartado');
-    const listos = lotes.filter(x => x.revisado_at).length;
-    const puede = listos === lotes.length && !pendientesDe(t).length;
-    botones.push(puede ? b('cerrar-revision', 'Terminar revisión')
-      : `<b>Revisados ${listos} de ${lotes.length}</b><span class="tr-sub">Escanea una placa de cada lote.</span>`);
-  }
   if (t.estado === 'por_aprobar' && esSupply()) botones.push(b('aprobar', 'Aprobar y crear IF'), b('devolver-revision', 'Devolver a revisión', 'btn-ghost'));
   if (t.estado === 'preparada' && esAlmacen()) botones.push(b('en-riel', 'En riel'));
   if (t.estado === 'en_riel' && esAlmacen()) {
@@ -605,26 +802,34 @@ function loteHTML(t, x) {
     cambio ? '<span class="estado-pill en_revision">Cambio por decidir</span>' : '',
     x.estado === 'apartado' && x.revisado_at ? `<span class="estado-pill justificada">✓ ${x.placas} ${x.placas === 1 ? 'placa' : 'placas'}</span>` : ''
   ].join(' ');
-  const reportar = t.estado === 'en_revision' && !t.operacion && esAlmacen() && x.estado === 'apartado' && !cambio;
   return `<li class="tr-lote"><span class="nombre">${esc(x.lote)}</span> ${marcas}
-    <span class="fin"><span class="tr-m2">${m2(x.m2)}</span>
-    ${reportar ? `<button class="btn btn-ghost chico" data-accion="reportar" data-id="${x.id}" aria-label="Reportar diferencia en ${esc(x.lote)}">Reportar</button>` : ''}</span></li>`;
+    <span class="fin"><span class="tr-m2">${m2(x.m2)}</span></span></li>`;
 }
 
+const puedeDecidir = (t, c) => !t.operacion && (esSupply() || (state.rol === 'jefe_almacen' && c.decide === 'jefe_almacen'));
+
+/** m² del artículo si el cambio se aprueba. */
+const totalCon = (l, tipo, original, nuevos) => redondear(
+  Number(l.m2_apartados) - (tipo === 'agregar' ? 0 : Number(original.m2)) + (tipo === 'quitar' ? 0 : Number(nuevos) || 0));
+
+const quedariaHTML = (l, total) => `<div class="tr-dato"><span class="tr-sub">Quedaría en</span><span class="tr-m2">${m2(total)} de ${m2(l.m2_solicitados)}</span></div>${avanceHTML(l, total)}`;
+
 function cambioHTML(t, c) {
-  const original = t.lineas.flatMap(l => l.lotes).find(x => x.id === c.original_id);
-  const linea = t.lineas.find(l => l.id === c.linea_id);
-  const que = {
-    sustituir: () => `${original.lote} (${m2(original.m2)}) → ${c.nuevo_lote} (${m2(c.m2)})`,
-    agregar: () => `${c.nuevo_lote} (${m2(c.m2)})`,
-    quitar: () => `${original.lote} (${m2(original.m2)})`,
-    ajustar: () => `${original.lote}: ${m2(original.m2)} → ${m2(c.m2)}`
+  const l = t.lineas.find(x => x.id === c.linea_id);
+  const original = l.lotes.find(x => x.id === c.original_id);
+  const dato = (nombre, lote, n) => `<div class="tr-dato"><span class="tr-sub">${nombre}</span><span><b class="tr-lote-nombre">${esc(lote)}</b>, ${m2(n)}</span></div>`;
+  const datos = {
+    sustituir: () => dato('Se queda', original.lote, original.m2) + dato('Se envía', c.nuevo_lote, c.m2),
+    agregar: () => dato('Se agrega', c.nuevo_lote, c.m2),
+    quitar: () => dato('Se queda', original.lote, original.m2),
+    ajustar: () => dato('Dice el sistema', original.lote, original.m2) + dato('Hay', original.lote, c.m2)
   }[c.tipo]();
-  const puede = !t.operacion && (esSupply() || (state.rol === 'jefe_almacen' && c.decide === 'jefe_almacen'));
-  return `<div class="tr-aviso alerta"><b>${CAMBIOS[c.tipo]} · ${esc(articulo(linea))}</b><br>${esc(que)}<br>Motivo: ${esc(c.motivo)}
-    ${c.nuevo_lote_id ? `<br>El lote nuevo ya está apartado${original ? ' junto con el original' : ''} mientras se decide.` : ''}
-    <br>${puede ? `<button class="btn btn-primary" data-accion="aprobar-cambio" data-id="${c.id}">Aprobar</button>
-      <button class="btn btn-ghost" data-accion="rechazar-cambio" data-id="${c.id}">Rechazar</button>` : `Lo decide ${esc(ROLES[c.decide])}.`}</div>`;
+  return `<section class="tr-card tr-cambio"><h2>${CAMBIOS[c.tipo]}</h2><div>${articuloHTML(l)}</div>
+    <div class="tr-cuadro">${datos}<div class="tr-motivo">Motivo: ${esc(c.motivo)}</div></div>
+    <div>${quedariaHTML(l, totalCon(l, c.tipo, original, c.m2))}</div>
+    ${c.nuevo_lote_id ? `<div class="tr-sub">${original ? 'Los dos lotes siguen apartados' : 'El lote ya está apartado'} mientras se decide.</div>` : ''}
+    ${puedeDecidir(t, c) ? `<div class="tr-acciones"><button class="btn btn-primary" data-accion="aprobar-cambio" data-id="${c.id}">Aprobar cambio</button>
+      <button class="btn btn-ghost" data-accion="rechazar-cambio" data-id="${c.id}">Rechazar</button></div>` : `<div><b>Lo decide ${esc(ROLES[c.decide])}.</b></div>`}</section>`;
 }
 
 function historialHTML(t) {
@@ -655,7 +860,7 @@ function armarHTML(t) {
   const { texto, linea } = state.filtro;
   return `<section class="search-bar">
       <div class="search-input-wrap">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        ${LUPA}
         <input id="buscarLote" type="text" autocomplete="off" aria-label="Buscar lotes" placeholder="Buscar por SKU, lote o descripción..." value="${esc(texto)}" />
       </div>
       ${t.lineas.length > 1 ? `<div class="search-filters"><select id="filtroArticulo" class="filter-select" aria-label="Artículo">
@@ -758,18 +963,6 @@ function cambiarCarrito(id, agregar) {
   (botones.slice(desde).find(b => !b.disabled) || $('buscarLote')).focus({ preventScroll: true });
 }
 
-/** Casilla o m² de un lote sugerido por Supply Chain. */
-function elegirLote(input, elegidos) {
-  const campo = input.closest('.tr-lote').querySelector('.tr-num');
-  const id = campo.dataset.loteM2;
-  if (input.type === 'checkbox') {
-    campo.disabled = !input.checked;
-    if (input.checked) elegidos.set(id, campo.value); else elegidos.delete(id);
-  } else {
-    elegidos.set(id, input.value);
-  }
-}
-
 async function confirmar() {
   const lotes = [...state.carrito].map(([loteId, v]) => ({ loteId, m2: Number(v) }));
   if (lotes.some(x => !(x.m2 > 0))) return showToast('Hay un lote sin m²', 'error');
@@ -787,78 +980,320 @@ async function confirmar() {
 }
 
 // =================== REVISIÓN FÍSICA ===================
+/*
+ * state.rev es el paso abierto:
+ *   contar    { id, placas }            se escaneó un lote de la lista
+ *   problema  { id }                    se elige qué pasa con ese lote
+ *   escanear  { id, disp }              falta escanear el lote que lo reemplaza
+ *   cambio    { tipo, id, linea, … }    datos del cambio antes de proponerlo
+ */
+let camaraElegida = false;
+
 function mostrarLector(si) {
   const lector = $('lector');
-  if (!si && !lector.hidden && window.getScannerState().cameraActive) window.setScanSource('pistola');
+  if (!si && !lector.hidden) {
+    camaraElegida = window.getScannerState().cameraActive;
+    if (camaraElegida) window.setScanSource('pistola');
+  }
+  const reabrir = si && lector.hidden && camaraElegida;
   lector.hidden = !si;
   // Fuera de la revisión la pistola no debe interceptar el teclado
-  if (si) window.startScanner(); else window.stopScanner();
+  if (!si) window.stopScanner();
+  else if (reabrir) window.setScanSource('camara');
+  else window.startScanner();
+}
+
+const MOTIVOS = {
+  sustituir: ['Está tapado', 'Está dañado', 'No lo encuentro'],
+  agregar: ['Falta para completar la meta'],
+  ajustar: ['No coincide con el sistema', 'Hay placas dañadas'],
+  quitar: ['No lo encuentro', 'Está dañado', 'Está tapado']
+};
+const OTRO = 'Otro motivo';
+
+const loteRev = () => lotesDe(state.t, 'apartado').find(x => x.id === state.rev?.id);
+const cambioDe = x => pendientesDe(state.t).find(c => c.original_id === x.id);
+
+function abrirPaso(rev, enfocar) {
+  state.rev = rev;
+  pintarRevision();
+  if (enfocar) document.querySelector(enfocar)?.focus();
+}
+
+function pintarRevision() {
+  const { t } = state;
+  // El lote pudo cambiar mientras se capturaba
+  if (state.rev?.id && (!loteRev() || cambioDe(loteRev()))) state.rev = null;
+  const modo = state.rev?.modo;
+  vistaAncha();
+  const barra = '<div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>';
+
+  if (modo === 'cambio') {
+    vistaAncha('cambio');
+    $('vista').innerHTML = barra;
+    $('vistaExtra').innerHTML = formCambioHTML();
+    refrescarCambio();
+    return mostrarLector(false);
+  }
+  if (modo === 'escanear') {
+    $('vista').innerHTML = `${barra}<div class="tr-escanea"><div>En lugar de <b class="tr-lote-nombre">${esc(loteRev().lote)}</b></div><h1>Escanea el lote que sí vas a llevar</h1></div>`;
+    $('vistaExtra').innerHTML = `${puedesLlevarHTML()}<div class="tr-acciones"><button class="btn btn-ghost" data-accion="cerrar-paso">Cancelar</button></div>`;
+    return mostrarLector(true);
+  }
+
+  const lotes = lotesDe(t, 'apartado');
+  const faltan = lotes.filter(x => !x.revisado_at && !cambioDe(x)).length;
+  const cambios = pendientesDe(t);
+  const resto = [faltan && `${faltan} ${faltan === 1 ? 'lote' : 'lotes'}`, cambios.length && `${cambios.length} ${cambios.length === 1 ? 'decisión' : 'decisiones'}`].filter(Boolean);
+  const verbo = (faltan || cambios.length) === 1 ? 'Falta' : 'Faltan';
+  $('vista').innerHTML = `${barra}${encabezadoRevisionHTML(t, lotes)}${avisosHTML(t)}${accionesHTML(t)}`;
+  $('vistaExtra').innerHTML = `
+    ${cambios.filter(c => puedeDecidir(t, c)).map(c => cambioHTML(t, c)).join('')}
+    <section class="tr-card tr-revision">
+      <div class="card-head"><div class="card-title">Lotes por revisar <span class="count-badge">${faltan}</span></div></div>
+      ${t.lineas.map(l => `<div class="tr-grupo-lotes"><div class="tr-articulo-rev">${articuloHTML(l)}<span class="tr-sub">${m2(l.m2_apartados)} de ${m2(l.m2_solicitados)}</span></div>
+        <ul>${l.lotes.filter(x => x.estado === 'apartado').map(filaRevisionHTML).join('')}
+          ${cambios.filter(c => c.tipo === 'agregar' && c.linea_id === l.id).map(c => filaCambioHTML(c)).join('')}</ul></div>`).join('')}
+    </section>
+    <div class="tr-acciones tr-cierre"><button class="btn btn-primary" data-accion="cerrar-revision" ${resto.length ? 'disabled' : ''}>${resto.length ? `${verbo} ${resto.join(' y ')}` : 'Terminar revisión'}</button></div>
+    ${historialHTML(t)}`;
+  mostrarLector(true);
+}
+
+function encabezadoRevisionHTML(t, lotes) {
+  const listos = lotes.filter(x => x.revisado_at).length;
+  return `<div class="tr-card tr-encabezado-rev">
+    <div><span class="tr-folio">${esc(t.folio)}</span> ${badge(t.estado)}
+      <div class="tr-ruta grande">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</div>
+      <div class="tr-sub">Pidió: ${esc(t.solicitado_por)}${t.to_tranid ? ` · ${esc(t.to_tranid)}` : ''}${t.notas ? ` · Notas: ${esc(t.notas)}` : ''}</div></div>
+    <div><div class="tr-dato"><b class="tr-cuenta">${listos} de ${lotes.length}</b><span class="tr-sub">lotes revisados</span></div>
+      <div class="tr-segmentos" aria-hidden="true">${lotes.map((x, i) => `<i class="${i < listos ? 'hecho' : ''}"></i>`).join('')}</div></div></div>`;
+}
+
+const placasTexto = n => `${n} ${n === 1 ? 'placa' : 'placas'}`;
+const botonProblema = x => `<button class="btn btn-ghost" data-accion="problema" data-id="${x.id}" aria-label="Problema con ${esc(x.lote)}">Problema</button>`;
+
+function filaRevisionHTML(x) {
+  const cambio = cambioDe(x);
+  if (cambio) return filaCambioHTML(cambio, x);
+  const { rev } = state;
+  if (rev?.id === x.id && rev.modo === 'contar') {
+    return `<li class="tr-abierta" id="filaAbierta"><div><b class="tr-lote-nombre">${esc(x.lote)}</b><div>${m2(x.m2)}. ¿Cuántas placas hay?</div></div>
+      ${contadorHTML(rev.placas)}
+      <div class="tr-botones"><button class="btn btn-primary" data-accion="guardar-placas">Todo bien</button>${botonProblema(x)}</div></li>`;
+  }
+  if (rev?.id === x.id && rev.modo === 'problema') {
+    const opcion = (id, titulo, nota) => `<button class="tr-opcion" data-accion="elegir-problema" data-id="${id}"><b>${titulo}</b><span>${nota}</span></button>`;
+    return `<li class="tr-abierta columna" id="filaAbierta"><div><b class="tr-lote-nombre">${esc(x.lote)}</b><div>${m2(x.m2)}. ¿Qué pasa con este lote?</div></div>
+      ${opcion('sustituir', 'Voy a llevar otro lote', 'Está tapado o hay uno más fácil de sacar')}
+      ${opcion('ajustar', 'Hay menos m²', 'Lo que hay no coincide con el sistema')}
+      ${opcion('quitar', 'No está o no sirve', 'Se quita de la transferencia')}
+      <button class="btn btn-ghost" data-accion="cerrar-paso">Cancelar</button></li>`;
+  }
+  return `<li class="${x.revisado_at ? 'lista' : ''}"><span class="tr-marca" aria-hidden="true">${x.revisado_at ? '✓' : ''}</span>
+    <div class="tr-lote-datos"><b class="tr-lote-nombre">${esc(x.lote)}</b><div class="tr-sub">${m2(x.m2)}</div></div>
+    ${x.revisado_at ? `<span class="caso-badge aprobado">${placasTexto(x.placas)}</span>` : ''}${botonProblema(x)}</li>`;
+}
+
+/** Un cambio ya propuesto: los demás lotes se siguen revisando mientras se decide. */
+function filaCambioHTML(c, x) {
+  const que = {
+    sustituir: () => `${x.lote} → ${c.nuevo_lote}`, agregar: () => `+ ${c.nuevo_lote}`,
+    quitar: () => `Quitar ${x.lote}`, ajustar: () => `${x.lote}: ${m2(c.m2)}`
+  }[c.tipo]();
+  const quedan = lotesDe(state.t, 'apartado').some(y => !y.revisado_at && !cambioDe(y));
+  return `<li class="tr-espera"><div><b class="tr-lote-nombre">${esc(que)}</b>
+    <div><span class="caso-badge pendiente">Espera a ${esc(ROLES[c.decide])}</span></div>
+    <div class="tr-sub">${c.tipo === 'sustituir' ? 'Los dos lotes siguen apartados. ' : ''}${quedan ? 'Sigue con los demás.' : ''}</div></div></li>`;
+}
+
+const contadorHTML = placas => `<div class="tr-contador"><button data-accion="placas" data-id="-1" aria-label="Quitar una placa">−</button>
+  <input id="rPlacas" type="number" min="1" step="1" inputmode="numeric" aria-label="Placas" placeholder="0" value="${esc(placas ?? '')}" />
+  <button data-accion="placas" data-id="1" aria-label="Agregar una placa">+</button></div>`;
+
+function sumarPlaca(n) {
+  state.rev.placas = Math.max(1, (Number(state.rev.placas) || 0) + n);
+  $('rPlacas').value = state.rev.placas;
+}
+
+/** Placas capturadas, o null (y avisa) si no es un número razonable. */
+function placasRev() {
+  const n = Number(state.rev.placas);
+  if (Number.isInteger(n) && n > 0 && n < 1000) return n;
+  showToast('Escribe cuántas placas hay', 'error');
+  return null;
+}
+
+async function guardarPlacas() {
+  const x = loteRev();
+  const placas = placasRev();
+  if (placas) await actuar(`/lotes/${x.id}/revisar`, { lote_escaneado: state.rev.escaneado, placas }, { exito: `${x.lote} revisado` });
+}
+
+// --- Cambio de lote ---
+/** Lotes con disponible en el origen que aún no están en la transferencia. */
+async function otrosLotes() {
+  const { t } = state;
+  const { lotes } = await api(`/${t.id}/disponibles`);
+  const puestos = new Set(lotesDe(t, 'apartado', 'propuesto').map(x => x.lote_id));
+  return lotes.filter(x => !puestos.has(x.loteId));
+}
+
+function elegirProblema(tipo) {
+  const x = loteRev();
+  if (tipo !== 'sustituir') {
+    return abrirPaso({ modo: 'cambio', tipo, id: x.id, linea: x.linea.id, m2: '', placas: '', motivo: '', otro: '' }, tipo === 'ajustar' ? '#rM2' : '[data-accion="motivo"]');
+  }
+  const rev = { modo: 'escanear', id: x.id, disp: null };
+  abrirPaso(rev);
+  otrosLotes().then(d => { rev.disp = d; }, e => { rev.disp = { error: e.message }; })
+    .then(() => { if (state.rev === rev) pintarRevision(); });
+}
+
+function puedesLlevarHTML() {
+  const { disp } = state.rev;
+  const { linea } = loteRev();
+  const lotes = Array.isArray(disp) ? disp.filter(x => x.articuloId === linea.articulo_id).sort((a, b) => a.lote.localeCompare(b.lote, 'es', { numeric: true })) : [];
+  const cuerpo = !disp ? '<div class="loading-inline">Consultando lotes en NetSuite…</div>'
+    : disp.error ? `<p class="tr-sub">No se pudo consultar la lista (${esc(disp.error)}). Escanea el lote para intentarlo.</p>`
+      : lotes.length ? `<ul>${lotes.map(x => `<li><b class="tr-lote-nombre">${esc(x.lote)}</b><span class="fin">${m2(x.disponible)} disponibles</span></li>`).join('')}</ul>`
+        : '<p class="tr-sub">No hay otro lote disponible de este artículo.</p>';
+  return `<section class="tr-card tr-revision"><div class="card-head"><div class="card-title">Puedes llevar${lotes.length ? ` <span class="count-badge">${lotes.length}</span>` : ''}</div></div>
+    <div class="tr-articulo-rev">${articuloHTML(linea)}</div>${cuerpo}</section>`;
+}
+
+function formCambioHTML() {
+  const r = state.rev;
+  const l = state.t.lineas.find(x => x.id === r.linea);
+  const x = loteRev();
+  const caja = (titulo, lote, n, clase = '') => `<div class="tr-caja ${clase}"><span class="tr-sub">${titulo}</span><b class="tr-lote-nombre">${esc(lote)}</b><span>${m2(n)}</span></div>`;
+  const ficha = (accion, id, texto, puesto) => `<button class="tr-ficha" data-accion="${accion}" data-id="${esc(id)}" aria-pressed="${puesto}">${esc(texto)}</button>`;
+  const cajas = {
+    sustituir: () => `${caja('Se queda', x.lote, x.m2)}<span aria-hidden="true">→</span>${caja('Se envía', r.nuevo.lote, r.nuevo.disponible, 'nuevo')}`,
+    agregar: () => caja('Se agrega', r.nuevo.lote, r.nuevo.disponible, 'nuevo'),
+    ajustar: () => caja('Dice el sistema', x.lote, x.m2),
+    quitar: () => caja('Se queda', x.lote, x.m2)
+  }[r.tipo];
+  return `<section class="tr-card tr-form-cambio">
+    <h2>${r.libre ? `${esc(r.nuevo.lote)} no está en la transferencia` : CAMBIOS[r.tipo]}</h2>
+    <div>${articuloHTML(l)}</div>
+    ${r.libre ? `<div><b>¿En lugar de cuál?</b><div class="tr-fichas">${l.lotes.filter(y => y.estado === 'apartado' && !cambioDe(y))
+      .map(y => ficha('en-lugar', y.id, `${y.lote}, ${m2(y.m2)}`, y.id === r.id)).join('')}${ficha('en-lugar', '', 'De ninguno: agregarlo', r.tipo === 'agregar')}</div></div>` : ''}
+    ${cajas ? `<div class="tr-cajas">${cajas()}</div>` : ''}
+    ${!r.tipo ? '' : `
+      ${r.tipo === 'quitar' ? '' : `<div class="form-field"><label for="rM2">${r.tipo === 'ajustar' ? `m² que hay (menos de ${m2(x.m2)})` : 'm² que te llevas'}</label>
+        <input id="rM2" type="number" min="0" step="any" inputmode="decimal" value="${esc(r.m2)}" /></div>
+      <div><b>¿Cuántas placas hay?</b>${contadorHTML(r.placas)}</div>`}
+      <div><b>¿Por qué?</b><div class="tr-fichas">${[...MOTIVOS[r.tipo], OTRO].map(m => ficha('motivo', m, m, m === r.motivo)).join('')}</div>
+        ${r.motivo === OTRO ? `<textarea id="rOtro" rows="2" aria-label="Escribe el motivo">${esc(r.otro)}</textarea>` : ''}</div>
+      <div id="rQuedaria"></div>`}
+  </section>
+  <div class="tr-acciones tr-cierre"><button class="btn btn-ghost" data-accion="cerrar-paso">Cancelar</button>
+    <button class="btn btn-primary" data-accion="proponer" ${r.tipo ? '' : 'disabled'}>Proponer cambio</button></div>`;
+}
+
+/** Cómo quedaría el artículo y quién lo decide, con la misma regla que el servidor. */
+function refrescarCambio() {
+  const r = state.rev;
+  if (!r.tipo) return;
+  const l = state.t.lineas.find(x => x.id === r.linea);
+  const x = loteRev();
+  const total = totalCon(l, r.tipo, x, r.m2);
+  const pedido = Number(l.m2_solicitados);
+  const fuera = Math.abs(total - pedido) > pedido * l.variacion_pct / 100 + 1e-5;
+  $('rQuedaria').innerHTML = (r.tipo === 'quitar' || Number(r.m2) > 0)
+    ? `${quedariaHTML(l, total)}<div class="tr-sub">Lo decide ${x?.es_sugerido || fuera ? 'Supply Chain' : 'el Jefe de Almacén'}.</div>` : '';
+}
+
+/** Se escaneó un lote que no está en la lista: se elige a cuál reemplaza o si se suma. */
+function enLugarDe(id) {
+  const r = state.rev;
+  Object.assign(r, { id: id ? Number(id) : null, tipo: id ? 'sustituir' : 'agregar', motivo: '' });
+  r.m2 = Math.min(r.nuevo.disponible, loteRev()?.m2 ?? r.nuevo.disponible);
+  conFoco(pintarRevision);
+}
+
+async function proponer() {
+  const r = state.rev;
+  const x = loteRev();
+  const cuerpo = { tipo: r.tipo, motivo: r.motivo === OTRO ? r.otro.trim() : r.motivo };
+  if (r.tipo === 'agregar') cuerpo.linea_id = r.linea; else cuerpo.original_id = r.id;
+  if (r.tipo !== 'quitar') {
+    cuerpo.m2 = Number(r.m2);
+    if (!(cuerpo.m2 > 0)) return showToast('Escribe los m²', 'error');
+    if (r.tipo === 'ajustar' && cuerpo.m2 >= x.m2) return showToast(`Deben ser menos de ${m2(x.m2)}`, 'error');
+    if (r.nuevo && cuerpo.m2 > r.nuevo.disponible + 1e-5) return showToast(`${r.nuevo.lote} solo tiene ${m2(r.nuevo.disponible)} disponibles`, 'error');
+    cuerpo.placas = placasRev();
+    if (!cuerpo.placas) return;
+  }
+  if (!cuerpo.motivo) return showToast('Elige por qué', 'error');
+  if (r.nuevo) cuerpo.lote_escaneado = r.escaneado;
+  await actuar('/cambios', cuerpo, { texto: r.nuevo ? 'Apartando el lote propuesto…' : 'Guardando…', netsuite: Boolean(r.nuevo), exito: 'Cambio propuesto' });
 }
 
 /** js/scanner.js entrega aquí cada QR leído: { sku, lote }. */
 window.addRecord = async function (qr) {
-  const { t } = state;
+  const { t, rev } = state;
   if (!t || $('lector').hidden || resolverDialogo) return;
   const lote = normalizarLote(qr.lote);
   const x = lotesDe(t, 'apartado').find(l => normalizarLote(l.lote) === lote);
+  const original = rev?.modo === 'escanear' ? loteRev() : null;
 
   if (x) {
-    if (pendientesDe(t).some(c => c.original_id === x.id)) return showToast(`${x.lote} tiene un cambio por decidir`, 'error');
-    const r = await pedir({
-      titulo: x.lote, boton: 'Guardar revisión', texto: `${articulo(x.linea)}: ${m2(x.m2)} en la transferencia. Si no coincide, ciérralo y usa "Reportar".`,
-      campos: [{ nombre: 'placas', etiqueta: '¿Cuántas placas hay?', tipo: 'entero', valor: x.placas }]
-    });
-    if (r) await actuar(`/lotes/${x.id}/revisar`, { lote_escaneado: qr.lote, placas: r.placas }, { exito: `${x.lote} revisado` });
+    if (original) return showToast(`${x.lote} ya está en la transferencia. Escanea otro lote.`, 'error');
+    if (cambioDe(x)) return showToast(`${x.lote} tiene un cambio por decidir`, 'error');
+    abrirPaso({ modo: 'contar', id: x.id, placas: x.placas, escaneado: qr.lote });
+    $('filaAbierta').scrollIntoView({ block: 'center' });
     return;
   }
   if (lotesDe(t, 'propuesto').some(l => normalizarLote(l.lote) === lote)) return showToast('Ese lote ya está propuesto', 'info');
 
   const linea = t.lineas.find(l => l.sku.toUpperCase() === String(qr.sku).toUpperCase());
   if (!linea) return showToast(`${qr.sku} no está en esta transferencia`, 'error');
-  const cambiables = linea.lotes.filter(l => l.estado === 'apartado' && !pendientesDe(t).some(c => c.original_id === l.id));
-  const r = await pedir({
-    titulo: `${qr.lote} no está en la transferencia`, boton: 'Proponer', texto: `${articulo(linea)}. Puedes proponerlo. Quedará apartado mientras se decide.`,
-    campos: [
-      { nombre: 'original', etiqueta: '¿Qué quieres hacer?', tipo: 'opciones', opciones: [
-        ...cambiables.map(l => ({ valor: l.id, texto: `Usarlo en lugar de ${l.lote} (${m2(l.m2)})` })), { valor: 'agregar', texto: 'Agregarlo' }] },
-      { nombre: 'm2', etiqueta: 'm² que se llevarán', tipo: 'numero', valor: cambiables[0]?.m2 },
-      { nombre: 'placas', etiqueta: '¿Cuántas placas hay?', tipo: 'entero' }, MOTIVO]
-  });
-  if (!r) return;
-  const destino = r.original === 'agregar' ? { tipo: 'agregar', linea_id: linea.id } : { tipo: 'sustituir', original_id: Number(r.original) };
-  await actuar('/cambios', { ...destino, lote_escaneado: qr.lote, m2: r.m2, placas: r.placas, motivo: r.motivo },
-    { texto: 'Apartando el lote propuesto…', netsuite: true, exito: 'Cambio propuesto' });
-};
+  if (original && linea.id !== original.linea.id) return showToast(`Debe ser del mismo artículo: ${articulo(original.linea)}`, 'error');
 
-async function reportar(id) {
-  const x = lotesDe(state.t, 'apartado').find(l => l.id === id);
-  const que = await pedir({
-    titulo: `Reportar ${x.lote}`, boton: 'Continuar', texto: `${articulo(x.linea)}. Para cambiarlo por otro lote, cierra este aviso y escanea el lote nuevo.`,
-    campos: [{ nombre: 'tipo', etiqueta: '¿Qué pasa?', tipo: 'opciones', opciones: [
-      { valor: 'ajustar', texto: 'Hay menos m² de los que dice' }, { valor: 'quitar', texto: 'No está o no se puede llevar' }] }]
+  let nuevo;
+  try {
+    const otros = await ocupado('Consultando el lote…', otrosLotes, true);
+    nuevo = otros.find(l => l.articuloId === linea.articulo_id && normalizarLote(l.lote) === lote);
+  } catch (e) { return showToast(e.message, 'error'); }
+  if (state.t !== t || state.rev !== rev) return;
+  if (!nuevo) return showToast(`${qr.lote} no tiene m² disponibles en ${t.origen_nombre}`, 'error');
+  abrirPaso({
+    modo: 'cambio', tipo: original ? 'sustituir' : null, libre: !original, id: original?.id || null, linea: linea.id, nuevo, escaneado: qr.lote,
+    m2: original ? Math.min(nuevo.disponible, original.m2) : '', placas: '', motivo: '', otro: ''
   });
-  if (!que) return;
-  const r = await pedir({
-    titulo: `${CAMBIOS[que.tipo]}: ${x.lote}`, boton: 'Proponer',
-    campos: que.tipo === 'quitar' ? [MOTIVO] : [
-      { nombre: 'm2', etiqueta: 'm² reales', tipo: 'numero', ayuda: `Debe ser menor que ${m2(x.m2)}` },
-      { nombre: 'placas', etiqueta: '¿Cuántas placas hay?', tipo: 'entero' }, MOTIVO]
-  });
-  if (r) await actuar('/cambios', { tipo: que.tipo, original_id: id, ...r }, { exito: 'Cambio propuesto' });
-}
+  window.scrollTo(0, 0);
+};
 
 // =================== ACCIONES ===================
 const NS = { netsuite: true };
 const ACCIONES = {
-  tab: id => { state.tab = id; abrirLista(); },
+  tab: id => { state.tab = id; state.lista.elegida = null; abrirLista(); },
+  elegir,
   recargar: () => navegar(),
   crear,
-  'quitar-material': i => { state.nueva.lineas.splice(Number(i), 1); pintarNueva(); },
+  'quitar-material': i => {
+    state.nueva.lineas.splice(Number(i), 1);
+    Object.assign(state.nueva, { activa: 0, texto: '', soloSugeridos: false });
+    pintarNueva();
+    $('nMaterial').focus();
+  },
+  'abrir-material': i => abrirMaterial(Number(i)),
+  'ver-lotes': id => { state.nueva.soloSugeridos = id === 'sugeridos'; pintarLotesNueva(); },
+  sugerir,
   'agregar-lote': id => cambiarCarrito(id, true),
   'quitar-lote': id => cambiarCarrito(id, false),
   'vaciar-carrito': () => cambiarCarrito(),
   confirmar,
-  reportar: id => reportar(Number(id)),
+  problema: id => abrirPaso({ modo: 'problema', id: Number(id) }, '[data-accion="elegir-problema"]'),
+  'elegir-problema': elegirProblema,
+  'cerrar-paso': () => abrirPaso(null),
+  placas: n => sumarPlaca(Number(n)),
+  'guardar-placas': guardarPlacas,
+  'en-lugar': enLugarDe,
+  motivo: m => { state.rev.motivo = m; conFoco(pintarRevision); if (m === OTRO) $('rOtro').focus(); },
+  proponer,
   reintentar: () => actuar('/reintentar', {}, { texto: 'Reintentando…', ...NS, exito: 'Operación terminada' }),
   autorizar: async () => {
     const r = await pedir({ titulo: 'Autorizar carrito', boton: 'Autorizar', texto: 'La transferencia seguirá con lo que ya está apartado.', campos: [comentario(true)] });
@@ -918,9 +1353,9 @@ function navegar() {
   const ruta = location.hash.slice(1);
   if (/^\d+$/.test(ruta)) return abrirDetalle(Number(ruta));
   state.t = null;
+  state.rev = null;
   mostrarLector(false);
   $('vistaExtra').innerHTML = '';
-  document.querySelector('.tr-main').classList.remove('tr-ancho');
   return ruta === 'nueva' ? abrirNueva() : abrirLista();
 }
 
@@ -948,8 +1383,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('vista').addEventListener('input', e => {
     const d = e.target.dataset;
     if (d.nueva && d.nueva !== 'origen_id') state.nueva[d.nueva] = e.target.value;
-    if (d.campo) state.nueva.lineas[d.linea][d.campo] = e.target.value;
-    if (d.sugerido !== undefined) elegirLote(e.target, state.nueva.lineas[d.sugerido].lotes);
+    if (d.campo) { state.nueva.lineas[state.nueva.activa][d.campo] = e.target.value; refrescarNueva(); }
+    if (d.loteM2) { state.nueva.lineas[state.nueva.activa].lotes.set(d.loteM2, e.target.value); refrescarNueva(); }
+    if (e.target.id === 'buscarLoteNueva') { state.nueva.texto = e.target.value; pintarLotesNueva(); }
+    if (e.target.id === 'buscarTransferencia') { state.lista.texto = e.target.value; pintarFilas(); }
     if (e.target.id === 'nMaterial') mostrarArticulos();
   });
   $('vista').addEventListener('focusin', e => { if (e.target.id === 'nMaterial') mostrarArticulos(); });
@@ -965,6 +1402,9 @@ document.addEventListener('DOMContentLoaded', () => {
   $('vista').addEventListener('change', e => { if (e.target.id === 'nOrigen') cambiarOrigen(e.target.value); });
   $('vistaExtra').addEventListener('input', e => {
     if (e.target.id === 'buscarLote') { state.filtro.texto = e.target.value; pintarLotes(); }
+    if (e.target.id === 'rPlacas') state.rev.placas = e.target.value;
+    if (e.target.id === 'rOtro') state.rev.otro = e.target.value;
+    if (e.target.id === 'rM2') { state.rev.m2 = e.target.value; refrescarCambio(); }
     if (e.target.id === 'filtroArticulo') { state.filtro.linea = e.target.value; pintarLotes(); }
     if (e.target.dataset.carrito === undefined) return;
     state.carrito.set(e.target.dataset.loteM2, e.target.value);
@@ -972,6 +1412,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   window.addEventListener('hashchange', navegar);
-  setInterval(() => { if (!location.hash.slice(1) && !document.hidden) abrirLista({ silencioso: true }); }, 60000);
+  setInterval(() => { if (!location.hash.slice(1) && !document.hidden && !resolverDialogo && !$('ocupado').classList.contains('active')) abrirLista({ silencioso: true }); }, 60000);
   navegar();
 });

@@ -800,6 +800,9 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
 | `POST /:id/reintentar` | Aux, Jefe, Supply Chain | | Repite la operación que quedó a medias |
 
 - **Pantalla**: `transferencias.html` (`js/transferencias/app.js`), para Aux, Jefe, Supply Chain y admin. El menú muestra cuántas esperan al usuario; con el módulo desactivado y sin transferencias abiertas, el enlace se oculta (salvo a Supply Chain). La revisión física reutiliza `js/scanner.js`.
+  - **Lista**: tabla con lo que falta en cada una y, al lado, el resumen de la elegida con la decisión que le toca al rol. En pantallas angostas la fila abre la transferencia.
+  - **Solicitud**: se captura artículo por artículo. El resumen lleva una tarjeta por artículo con su meta y el total sugerido, sin listar cada lote.
+  - **Revisión**: al escanear un lote se cuentan las placas en su renglón. Para llevar otro lote se toca "Problema" y se escanea el nuevo, o se escanea directamente y se elige a cuál reemplaza. Los demás lotes se siguen revisando mientras se decide.
 - **Salida en el contenedor**: se registra en el escáner (`index.html`) eligiendo la IF. `GET /netsuite/ifs` marca las IF de transferencias con `esTransferencia`, y `/netsuite/confronta-validar` y `/netsuite/submit` las reconocen por `transferencias.if_id`:
   - Se escanean todas las placas y se comparan por lote con las contadas en la revisión física. No se aceptan diferencias con PIN: se corrige el escaneo o se reporta el problema en Transferencias.
   - Firman siempre el Auxiliar y el Jefe, sin importar la cantidad de placas (sin cliente ni gerente).
