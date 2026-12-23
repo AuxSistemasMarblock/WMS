@@ -306,7 +306,10 @@ function pintarLista(abiertas, otras) {
 /** Qué sigue en esa transferencia, dicho como acción. */
 function queFalta(t) {
   if (t.operacion) return 'Terminar en NetSuite';
-  const [cambio] = pendientesDe(t);
+  const cambios = pendientesDe(t);
+  // A quien le quedan lotes por revisar se le pide eso; la decisión es de otro
+  const revisa = t.pendiente_de.includes(state.rol) && !cambios.some(c => puedeDecidir(t, c));
+  const cambio = revisa ? null : cambios.find(c => puedeDecidir(t, c)) || cambios[0];
   return cambio ? `Decidir: ${CAMBIOS[cambio.tipo].toLowerCase()}` : PENDIENTE[t.estado];
 }
 

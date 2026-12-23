@@ -225,6 +225,12 @@ async function main() {
   assert.ok(t.estado === 'en_revision' && !t.if_id && !ns.docs.has(ifAnterior));
   assert.ok(!lote(t, '10').revisado_at && lote(t, '11').revisado_at);
 
+  // Con otro lote sin revisar, el almacén conserva la transferencia entre sus pendientes
+  const { pendienteDe } = require('../services/transferenciasReglas');
+  const conFaltante = { ...t, cambios: [{ estado: 'pendiente', tipo: 'quitar', original_id: lote(t, '10').id, linea_id: t.lineas[0].id }],
+    lineas: t.lineas.map(l => ({ ...l, lotes: l.lotes.map(x => ({ ...x, revisado_at: null })) })) };
+  assert.ok(pendienteDe(conFaltante).includes('aux_almacen') && pendienteDe(conFaltante).includes('supply_chain'));
+
   // --- Cambio dentro de la variación: decide el Jefe, con ambos lotes apartados ---
   t = await ok(AUX, 'POST', `/${t.id}/cambios`, {
     tipo: 'sustituir', original_id: lote(t, '10').id, lote_escaneado: 'l12', m2: 10, placas: 2, motivo: 'rota'
@@ -259,6 +265,7 @@ async function main() {
     tipo: 'sustituir', original_id: lote(t, '10').id, lote_escaneado: 'L12', m2: 10, placas: 2, motivo: 'tapado'
   });
   assert.strictEqual(t.cambios[0].decide, 'supply_chain');
+  assert.deepStrictEqual(t.pendiente_de, ['supply_chain']); // no queda otro lote por revisar
   await error(403, JEFE, 'POST', `/${t.id}/cambios/${t.cambios[0].id}/decidir`, { aprobar: true });
   t = await ok(SC, 'POST', `/${t.id}/cambios/${t.cambios[0].id}/decidir`, { aprobar: false, comentario: 'no' });
   assert.deepStrictEqual([await libre('10'), await libre('12')], [0, 10]);

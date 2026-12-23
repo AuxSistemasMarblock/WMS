@@ -134,7 +134,10 @@ function pendienteDe(t) {
     case 'por_aprobar': return ['supply_chain'];
     case 'en_revision': {
       const cambios = cambiosPendientes(t);
-      return cambios.length ? [...new Set(cambios.map(c => quienDecide(t, c)))] : ['aux_almacen', 'jefe_almacen'];
+      // El almacén sigue revisando los demás lotes mientras se decide un cambio
+      const falta = lotesEn(t, 'apartado').some(x => !x.revisado_at && !cambios.some(c => c.original_id === x.id));
+      const almacen = falta || !cambios.length ? ['aux_almacen', 'jefe_almacen'] : [];
+      return [...new Set([...cambios.map(c => quienDecide(t, c)), ...almacen])];
     }
     case 'preparada':
     case 'en_riel': return ['aux_almacen', 'jefe_almacen'];
