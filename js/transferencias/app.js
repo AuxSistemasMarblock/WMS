@@ -293,8 +293,6 @@ function pintarNueva() {
   const n = state.nueva;
   const opciones = sel => `<option value="">Elige…</option>${state.catalogos.ubicaciones
     .map(u => `<option value="${esc(u.id)}"${u.id === sel ? ' selected' : ''}>${esc(u.nombre)}</option>`).join('')}`;
-  const materiales = [...new Map(n.existencias.map(x => [x.sku, x.descripcion]))]
-    .filter(([sku]) => !n.lineas.some(l => l.sku === sku));
   $('vista').innerHTML = `
     <div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>
     <div class="tr-card">
@@ -310,8 +308,11 @@ function pintarNueva() {
     <div class="tr-card">
       <div class="form-field">
         <label for="nMaterial">Agregar artículo</label>
-        <input id="nMaterial" list="nMateriales" autocomplete="off" ${n.existencias.length ? 'placeholder="Escribe el SKU o la descripción"' : 'disabled placeholder="Primero elige el origen"'} />
-        <datalist id="nMateriales">${materiales.map(([sku, d]) => `<option value="${esc(sku)}">${esc(d)}</option>`).join('')}</datalist>
+        <div class="tr-buscador">
+          <input id="nMaterial" type="text" role="combobox" autocomplete="off" aria-expanded="false" aria-controls="nArticulos" aria-autocomplete="list"
+            ${n.existencias.length ? 'placeholder="Busca por SKU o nombre"' : 'disabled placeholder="Primero elige el origen"'} />
+          <ul id="nArticulos" class="tr-articulos" role="listbox" aria-label="Artículos disponibles" hidden></ul>
+        </div>
         <div class="form-hint">Solo aparecen artículos con m² disponibles en el origen (lo apartado o comprometido no cuenta).</div>
       </div>
     </div>
@@ -359,10 +360,67 @@ async function cambiarOrigen(id) {
   if (state.nueva === n && location.hash === '#nueva') pintarNueva();
 }
 
-function agregarMaterial(texto) {
+// --- Buscador de artículos ---
+const sinAcentos = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Artículos con disponible que aún no están en la solicitud y contienen todas las palabras. */
+function buscarArticulos(texto) {
+  const { existencias, lineas } = state.nueva;
+  const porSku = new Map();
+  existencias.forEach(x => {
+    const a = porSku.get(x.sku) || { sku: x.sku, nombre: x.descripcion, m2: 0, lotes: 0 };
+    porSku.set(x.sku, { ...a, m2: a.m2 + x.disponible, lotes: a.lotes + 1 });
+  });
+  const palabras = sinAcentos(texto).split(/\s+/).filter(Boolean);
+  return [...porSku.values()]
+    .filter(a => !lineas.some(l => l.sku === a.sku))
+    .filter(a => { const t = sinAcentos(`${a.sku} ${a.nombre}`); return palabras.every(p => t.includes(p)); })
+    .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+}
+
+function mostrarArticulos() {
+  const lista = buscarArticulos($('nMaterial').value);
+  $('nArticulos').innerHTML = lista.length ? lista.map((a, i) => `<li id="articulo_${i}" role="option" aria-selected="false" data-articulo="${esc(a.sku)}">
+      <span class="sku">${esc(a.sku)}</span><span class="nombre-articulo">${esc(a.nombre)}</span>
+      <span class="tr-sub">${m2(a.m2)} · ${a.lotes} ${a.lotes === 1 ? 'lote' : 'lotes'}</span></li>`).join('')
+    : '<li class="tr-sub" role="presentation">Ningún artículo disponible coincide.</li>';
+  $('nArticulos').hidden = false;
+  $('nArticulos').scrollTop = 0;
+  $('nMaterial').setAttribute('aria-expanded', 'true');
+  $('nMaterial').removeAttribute('aria-activedescendant');
+}
+
+function ocultarArticulos() {
+  if (!$('nArticulos')) return;
+  $('nArticulos').hidden = true;
+  $('nMaterial').setAttribute('aria-expanded', 'false');
+  $('nMaterial').removeAttribute('aria-activedescendant');
+}
+
+function teclaArticulos(e) {
+  const abierta = !$('nArticulos').hidden;
+  if (e.key === 'Escape' && abierta) return ocultarArticulos();
+  if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+  e.preventDefault();
+  if (!abierta) return mostrarArticulos();
+  const opciones = [...$('nArticulos').querySelectorAll('[data-articulo]')];
+  const actual = opciones.findIndex(o => o.getAttribute('aria-selected') === 'true');
+  if (e.key === 'Enter') {
+    // Sin marcar ninguno, Enter solo elige si el resultado es único
+    const elegido = opciones[actual] || (opciones.length === 1 ? opciones[0] : null);
+    if (elegido) agregarMaterial(elegido.dataset.articulo);
+    return;
+  }
+  if (!opciones.length) return;
+  const siguiente = e.key === 'ArrowDown' ? (actual + 1) % opciones.length : (actual <= 0 ? opciones.length : actual) - 1;
+  opciones[actual]?.setAttribute('aria-selected', 'false');
+  opciones[siguiente].setAttribute('aria-selected', 'true');
+  opciones[siguiente].scrollIntoView({ block: 'nearest' });
+  $('nMaterial').setAttribute('aria-activedescendant', opciones[siguiente].id);
+}
+
+function agregarMaterial(sku) {
   const n = state.nueva;
-  const sku = n.existencias.find(x => x.sku.toLowerCase() === texto.trim().toLowerCase())?.sku;
-  if (!sku || n.lineas.some(l => l.sku === sku)) return;
   n.lineas.push({ sku, m2: '', variacion_pct: state.catalogos.variacion_pct, lotes: new Map() });
   pintarNueva();
   $(`nM2_${n.lineas.length - 1}`).focus();
@@ -826,8 +884,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (d.nueva && d.nueva !== 'origen_id') state.nueva[d.nueva] = e.target.value;
     if (d.campo) state.nueva.lineas[d.linea][d.campo] = e.target.value;
     if (d.sugerido !== undefined) elegirLote(e.target, state.nueva.lineas[d.sugerido].lotes);
-    // Elegir de la lista dispara `input` con el SKU completo
-    if (e.target.id === 'nMaterial') agregarMaterial(e.target.value);
+    if (e.target.id === 'nMaterial') mostrarArticulos();
+  });
+  $('vista').addEventListener('focusin', e => { if (e.target.id === 'nMaterial') mostrarArticulos(); });
+  $('vista').addEventListener('focusout', e => { if (e.target.id === 'nMaterial') ocultarArticulos(); });
+  $('vista').addEventListener('keydown', e => { if (e.target.id === 'nMaterial') teclaArticulos(e); });
+  // Tocar o desplazar la lista no debe quitarle el foco al buscador
+  $('vista').addEventListener('mousedown', e => { if (e.target.closest('#nArticulos')) e.preventDefault(); });
+  $('vista').addEventListener('click', e => {
+    const articulo = e.target.closest('[data-articulo]');
+    if (articulo) agregarMaterial(articulo.dataset.articulo);
+    else if (e.target.id === 'nMaterial') mostrarArticulos();
   });
   $('vista').addEventListener('change', e => { if (e.target.id === 'nOrigen') cambiarOrigen(e.target.value); });
   $('vistaExtra').addEventListener('input', e => {
