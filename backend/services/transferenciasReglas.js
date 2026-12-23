@@ -51,6 +51,35 @@ function mismosLotes(lineasA, lineasB) {
   return a.size === b.size && [...a].every(([id, m2]) => b.has(id) && Math.abs(b.get(id) - m2) < EPS);
 }
 
+const normalizarLote = v => String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+
+/**
+ * Compara las placas escaneadas en el contenedor con las contadas en la revisión.
+ * Devuelve discrepancias con la forma de la confronta ([] = salida completa).
+ */
+function compararSalida(t, items) {
+  const porLote = new Map();
+  const fila = (lote, sku) => {
+    const clave = normalizarLote(lote);
+    if (!porLote.has(clave)) porLote.set(clave, { sku, lote, esperadas: 0, escaneadas: 0 });
+    return porLote.get(clave);
+  };
+  t.lineas.forEach(l => l.lotes.filter(x => x.estado === 'apartado')
+    .forEach(x => { fila(x.lote, l.sku).esperadas += Number(x.placas) || 0; }));
+  items.forEach(i => { fila(i.lote, i.sku).escaneadas += 1; });
+
+  return [...porLote.values()].filter(f => f.esperadas !== f.escaneadas).map(f => ({
+    tipo: !f.esperadas ? 'sku_lote_no_esperado'
+      : !f.escaneadas ? 'linea_faltante'
+        : f.escaneadas > f.esperadas ? 'cantidad_sobrante' : 'cantidad_faltante',
+    sku: f.sku,
+    lote: f.lote,
+    placas_esperadas: f.esperadas,
+    placas_escaneadas: f.escaneadas,
+    diferencia: Math.abs(f.escaneadas - f.esperadas)
+  }));
+}
+
 /** Por qué el carrito del Jefe necesita a Supply Chain ([] = no la necesita). */
 function motivosAutorizacion(t) {
   return t.lineas.flatMap(l => {
@@ -115,5 +144,5 @@ function pendienteDe(t) {
 
 module.exports = {
   EPS, ABIERTOS, redondear, todosLosLotes, lotesEn, cambiosPendientes, m2Apartados, fueraDeVariacion,
-  conLotes, lineasNetSuite, mismosLotes, motivosAutorizacion, parcheAlAprobar, quienDecide, pendienteDe
+  conLotes, lineasNetSuite, mismosLotes, normalizarLote, compararSalida, motivosAutorizacion, parcheAlAprobar, quienDecide, pendienteDe
 };

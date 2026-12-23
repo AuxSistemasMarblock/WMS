@@ -101,6 +101,7 @@ async function validarYCompletarEnvio() {
     });
 
     const data = await response.json();
+    if (data.esTransferencia) selectedIF.esTransferencia = true;
 
     if (btn) {
       btn.innerHTML = originalHTML;
@@ -297,6 +298,13 @@ function mostrarModalAdvertenciaConfronta(discrepancias, tranidOverride) {
 
   // Restablecer vistas del modal
   volverAAccionesConfronta();
+
+  // Una transferencia no sale con diferencias: el PIN solo aplica a ventas
+  const enTransferencia = esSalidaDeTransferencia();
+  document.getElementById('btnSolicitarAutorizacion').style.display = enTransferencia ? 'none' : '';
+  document.getElementById('confrontaHint').textContent = enTransferencia
+    ? 'Corrige el escaneo. Si el material no coincide, repórtalo en Transferencias. Diferencias:'
+    : 'Se detectaron los siguientes errores en los lotes escaneados:';
 
   // Limpiar buffer de pistola
   if (typeof clearScanBuffer === 'function') clearScanBuffer();

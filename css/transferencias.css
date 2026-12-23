@@ -58,6 +58,7 @@
 .tr-lote .fin { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .tr-num { width: 100px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; text-align: right; }
 .tr-num:disabled { opacity: 0.45; }
+.tr-acciones a.btn { text-decoration: none; }
 .btn.chico { padding: 8px 12px; font-size: 13px; }
 
 .tr-acciones { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }

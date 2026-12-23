@@ -799,7 +799,11 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
 | `POST /:id/reintentar` | Aux, Jefe, Supply Chain | | Repite la operación que quedó a medias |
 
 - **Pantalla**: `transferencias.html` (`js/transferencias/app.js`), para Aux, Jefe, Supply Chain y admin. El menú muestra cuántas esperan al usuario; con el módulo desactivado y sin transferencias abiertas, el enlace se oculta (salvo a Supply Chain). La revisión física reutiliza `js/scanner.js`.
-- **Pendiente**: la salida en el contenedor (firmas de Auxiliar y Jefe, e IF a Shipped) todavía usa el flujo de ventas del escáner.
+- **Salida en el contenedor**: se registra en el escáner (`index.html`) eligiendo la IF. `GET /netsuite/ifs` marca las IF de transferencias con `esTransferencia`, y `/netsuite/confronta-validar` y `/netsuite/submit` las reconocen por `transferencias.if_id`:
+  - Se escanean todas las placas y se comparan por lote con las contadas en la revisión física. No se aceptan diferencias con PIN: se corrige el escaneo o se reporta el problema en Transferencias.
+  - Firman siempre el Auxiliar y el Jefe, sin importar la cantidad de placas (sin cliente ni gerente).
+  - La IF pasa a Shipped y la transferencia a `enviada` (evento `enviada`). Si NetSuite falla, `/netsuite/submit` responde con error. Repetir el envío no duplica nada.
+  - Multi-IF no permite juntar ventas y transferencias. Las TOs que no creó el WMS conservan el flujo de ventas.
 - **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
 - **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
 - **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.

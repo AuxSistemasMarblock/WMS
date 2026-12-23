@@ -81,8 +81,11 @@ async function main() {
   Object.assign(process.env, {
     SUPABASE_URL: `http://127.0.0.1:${puertoSupabase}`, SUPABASE_SERVICE_ROLE_KEY: clave, JWT_SECRET: SECRETO,
     NETSUITE_TRANSFER_RESTLET_SCRIPT_ID: '9999', TRANSFERENCIAS_ACTIVAS: 'true',
-    TRANSFERENCIAS_VARIACION_PCT: '5', TRANSFERENCIAS_ALERTA_HORAS: '48'
+    TRANSFERENCIAS_VARIACION_PCT: '5', TRANSFERENCIAS_ALERTA_HORAS: '48',
+    NETSUITE_FOLDER_AUXALMACEN: '1', NETSUITE_FOLDER_JEFE: '2'
   });
+
+  const config = require('../config/environments');
 
   // Artículo 7 (SKU-A): lotes 10 a 13 · artículo 8 (SKU-B): lote 20
   const fisico = { 10: 10, 11: 10, 12: 10, 13: 4, 20: 5 };
@@ -93,9 +96,26 @@ async function main() {
     id, upccode: articulos[id] ? 'SKU-B' : 'SKU-A', displayname: 'Placa', inventorynumber: `L${id}`,
     location, quantityonhand: String(fisico[id]), quantityavailable: String(fisico[id])
   });
+  // RESTlet de firmas (wms_restlet.js) y búsqueda de IFs del escáner
+  const firmas = [];
+  const enviarIF = ({ internalId }) => {
+    ns.docs.get(internalId).campos.shipstatus = 'C';
+    return { success: true };
+  };
+  const ifsEmpacadas = () => [...ns.docs.values()]
+    .filter(d => d.tipo === 'itemfulfillment' && d.campos.shipstatus === 'B')
+    .map(d => ({ id: d.id, tranid: d.campos.tranid, formulatext: 'TO1', location: 'GDL' }));
   const cliente = {
     async post(url, cuerpo) {
-      if (!url.includes('script=9999')) {
+      if (cuerpo.filename) {
+        if (falla?.action === 'firma') { falla = null; throw new Error('timeout'); }
+        firmas.push(cuerpo.filename);
+        return { data: { success: true, fileId: 1 } };
+      }
+      if (cuerpo.searchId === config.netsuite.searchRestlet.searchId) {
+        return { data: { success: true, data: [...ifsEmpacadas(), { id: '900', tranid: 'IF900', formulatext: 'SO1', location: 'GDL' }] } };
+      }
+      if (!url.includes('script=9999') && cuerpo.action !== 'updateIFStatus') {
         return { data: { success: true, data: [
           ...Object.keys(fisico).map(id => fila(id, { value: '1', text: 'GDL' })),
           fila('10', { value: '3', text: 'MEX' })
@@ -107,7 +127,8 @@ async function main() {
       if (f?.cuando === 'rechazo') return { data: { success: false, code: 'X', error: 'periodo cerrado' } };
       let data;
       try {
-        data = await ns.llamar(cuerpo.action, (({ action, ...d }) => d)(cuerpo));
+        data = cuerpo.action === 'updateIFStatus' ? enviarIF(cuerpo)
+          : await ns.llamar(cuerpo.action, (({ action, ...d }) => d)(cuerpo));
       } catch (e) {
         data = { success: false, code: e.code, error: e.message };
       }
@@ -120,6 +141,7 @@ async function main() {
   const app = express();
   app.use(express.json());
   app.use('/api/transferencias', require('../routes/transferencias'));
+  app.use('/netsuite', require('../routes/netsuite'));
   const puertoApi = await escuchar(app);
 
   const usuario = (id, rol, ubicacion_id = 1) => jwt.sign({ id, rol, ubicacion_id }, SECRETO);
@@ -128,11 +150,12 @@ async function main() {
   const AUX = usuario(3, 'aux_almacen');
   const JEFE_MEX = usuario(4, 'jefe_almacen', 2);
   const pedir = async (token, metodo, ruta, cuerpo) => {
-    const r = await fetch(`http://127.0.0.1:${puertoApi}/api/transferencias${ruta}`, {
+    const base = ruta.startsWith('/netsuite') ? '' : '/api/transferencias';
+    const r = await fetch(`http://127.0.0.1:${puertoApi}${base}${ruta}`, {
       method: metodo, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: cuerpo && JSON.stringify(cuerpo)
     });
-    return { status: r.status, ...(await r.json()) };
+    return { ...(await r.json()), status: r.status };
   };
   const ok = async (...args) => {
     const r = await pedir(...args);
@@ -255,6 +278,62 @@ async function main() {
   assert.strictEqual(t.cambios.at(-1).estado, 'cancelado');
   assert.deepStrictEqual([await libre('10'), await libre('12')], [10, 10]);
   pasa('Lote sugerido, faltante y los cuatro tipos de cambio');
+
+  // --- Salida en el contenedor ---
+  const enRiel = async (id = '10') => {
+    let s = await ok(SC, 'POST', '/', solicitud(10));
+    s = await ok(JEFE, 'POST', `/${s.id}/confirmar`, { lotes: [{ loteId: id, m2: 10 }] });
+    await revisar(s, id);
+    await ok(AUX, 'POST', `/${s.id}/cerrar-revision`);
+    return s;
+  };
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const DOS = { auxAlmacen: png, jefeAlmacen: png };
+  const placas = (...ids) => ids.map(id => ({ sku: 'SKU-A', lote: `L${id}` }));
+  const salida = (s, items, signatures) => ({
+    ifTranid: s.if_tranid, ifInternalId: s.if_id, ubicacion_id: 1, items, signatures
+  });
+  const shipstatus = s => ns.docs.get(s.if_id).campos.shipstatus;
+
+  t = await enRiel();
+  t = await ok(AUX, 'GET', `/${t.id}`);
+  await error(409, AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS)); // todavía no está en riel
+  t = await ok(AUX, 'POST', `/${t.id}/en-riel`);
+  const { ifs } = await ok(AUX, 'GET', '/netsuite/ifs');
+  assert.deepStrictEqual(ifs.map(i => [i.internalId, i.esTransferencia]), [[t.if_id, true], ['900', false]]);
+  const revisarSalida = async items => (await ok(AUX, 'POST', '/netsuite/confronta-validar', salida(t, items))).discrepancias.map(d => d.tipo);
+  assert.deepStrictEqual(await revisarSalida(placas(10)), ['cantidad_faltante']);
+  assert.deepStrictEqual(await revisarSalida(placas(10, 10, 10)), ['cantidad_sobrante']);
+  assert.deepStrictEqual(await revisarSalida(placas(11)), ['linea_faltante', 'sku_lote_no_esperado']);
+  assert.deepStrictEqual(await revisarSalida([null, ...placas(10, 10)]), []); // null = fila borrada en la tabla
+  await error(409, AUX, 'POST', '/netsuite/submit', salida(t, placas(10), DOS));
+  await error(400, AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), { auxAlmacen: png, cliente: png }));
+  await error(403, SC, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS));
+  await error(404, JEFE_MEX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS));
+  falla = { action: 'firma' };
+  await error(502, AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS));
+  falla = { action: 'updateIFStatus', cuando: 'rechazo' };
+  await error(409, AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS));
+  assert.deepStrictEqual([shipstatus(t), (await ok(AUX, 'GET', `/${t.id}`)).estado], ['B', 'en_riel']);
+  firmas.length = 0;
+  await ok(AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), { ...DOS, cliente: png }));
+  assert.deepStrictEqual(firmas.sort(), [`${t.if_tranid}_auxAlmacen.png`, `${t.if_tranid}_jefeAlmacen.png`]);
+  t = await ok(AUX, 'GET', `/${t.id}`);
+  assert.deepStrictEqual([shipstatus(t), t.estado, t.eventos.at(-1).datos.placas], ['C', 'enviada', 2]);
+  await ok(AUX, 'POST', '/netsuite/submit', salida(t, placas(10, 10), DOS)); // repetir no falla ni vuelve a firmar
+  assert.strictEqual(firmas.length, 2);
+  await error(409, SC, 'POST', `/${t.id}/cancelar`, { motivo: 'x' });
+
+  // Se corta después de enviar: volver a firmar en el escáner la termina
+  t = await enRiel('11');
+  t = await ok(AUX, 'POST', `/${t.id}/en-riel`);
+  falla = { action: 'updateIFStatus', cuando: 'despues' };
+  assert.strictEqual((await error(502, AUX, 'POST', '/netsuite/submit', salida(t, placas(11, 11), DOS))).code, 'OPERACION_PENDIENTE');
+  await ok(AUX, 'POST', '/netsuite/submit', salida(t, placas(11, 11), DOS));
+  assert.strictEqual((await ok(AUX, 'GET', `/${t.id}`)).estado, 'enviada');
+  // El simulador no descuenta existencias al enviar: se cierran las TO para liberar los lotes
+  ns.docs.forEach(d => { if (d.tipo === 'transferorder') d.lineas.forEach(l => { l.isclosed = true; }); });
+  pasa('Salida: placas completas, dos firmas, IF en Shipped y reintentos');
 
   // --- Dos Jefes con el mismo lote, y dos acciones a la vez ---
   const [x, y] = [await ok(SC, 'POST', '/', solicitud(10)), await ok(SC, 'POST', '/', solicitud(10))];

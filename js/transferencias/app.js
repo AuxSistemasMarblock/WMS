@@ -80,7 +80,7 @@ const EVENTOS = {
   lote_revisado: 'Lote revisado', cambio_propuesto: 'Cambio propuesto',
   cambio_aprobado: 'Cambio aprobado', cambio_rechazado: 'Cambio rechazado',
   revision_cerrada: 'Revisión cerrada', revision_devuelta: 'Devuelta a revisión',
-  if_creada: 'IF creada', en_riel: 'Material en riel', incidencia: 'Incidencia',
+  if_creada: 'IF creada', en_riel: 'Material en riel', enviada: 'Transferencia enviada', incidencia: 'Incidencia',
   cancelada: 'Transferencia cancelada', operacion_fallida: 'Falló la operación en NetSuite'
 };
 const CAMBIOS = { sustituir: 'Cambiar lote', agregar: 'Agregar lote', quitar: 'Quitar lote', ajustar: 'Reducir m²' };
@@ -490,6 +490,9 @@ function accionesHTML(t) {
   }
   if (t.estado === 'por_aprobar' && esSupply()) botones.push(b('aprobar', 'Aprobar y crear IF'), b('devolver-revision', 'Devolver a revisión', 'btn-ghost'));
   if (t.estado === 'preparada' && esAlmacen()) botones.push(b('en-riel', 'En riel'));
+  if (t.estado === 'en_riel' && esAlmacen()) {
+    botones.push(`<a class="btn btn-primary" href="index.html">Ir al escáner</a><span class="tr-sub">Para la salida, elige ${esc(t.if_tranid)} y escanea todas las placas.</span>`);
+  }
   if (['preparada', 'en_riel'].includes(t.estado)) botones.push(b('incidencia', 'Reportar problema', 'btn-ghost'));
   if (esSupply() && !['enviada', 'cancelada'].includes(t.estado)) botones.push(b('cancelar', 'Cancelar transferencia', 'btn-stop fin'));
   return botones.length ? `<div class="tr-acciones">${botones.join('')}</div>` : '';

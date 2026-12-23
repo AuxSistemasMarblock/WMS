@@ -199,11 +199,11 @@ const payload = {
       }
     );
 
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error('Failed to submit data');
+      throw new Error(data.error || 'Failed to submit data');
     }
 
-    const data = await response.json();
     showToast(`✓ Se guardaron ${records.length} registros en NetSuite`, 'success');
 
     return true;

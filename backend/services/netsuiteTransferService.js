@@ -8,23 +8,18 @@
  */
 
 const netsuiteClient = require('../config/netsuiteRestlet');
+const config = require('../config/environments');
 
 // Crear una IF tarda más de 20 s en sandbox
 const TIMEOUT_MS = 90000;
 const SIN_EJECUTAR = [401, 403, 404, 429];
 
-async function llamar(action, datos) {
-  const script = process.env.NETSUITE_TRANSFER_RESTLET_SCRIPT_ID;
-  const deploy = process.env.NETSUITE_TRANSFER_RESTLET_DEPLOY_ID || '1';
-  if (!script) {
-    throw Object.assign(new Error('Falta configurar NETSUITE_TRANSFER_RESTLET_SCRIPT_ID'), { incierto: false });
-  }
-
+async function publicar(script, deploy, cuerpo) {
   let data;
   try {
     ({ data } = await netsuiteClient.post(
       `/app/site/hosting/restlet.nl?script=${script}&deploy=${deploy}`,
-      { action, ...datos },
+      cuerpo,
       { timeout: TIMEOUT_MS }
     ));
   } catch (e) {
@@ -41,4 +36,18 @@ async function llamar(action, datos) {
   });
 }
 
-module.exports = { llamar, TIMEOUT_MS };
+async function llamar(action, datos) {
+  const script = process.env.NETSUITE_TRANSFER_RESTLET_SCRIPT_ID;
+  if (!script) {
+    throw Object.assign(new Error('Falta configurar NETSUITE_TRANSFER_RESTLET_SCRIPT_ID'), { incierto: false });
+  }
+  return publicar(script, process.env.NETSUITE_TRANSFER_RESTLET_DEPLOY_ID || '1', { action, ...datos });
+}
+
+/** Pasa la IF a Shipped con el mismo RESTlet que usan las ventas. Repetirlo no cambia nada. */
+const enviarIF = ifId => {
+  const { scriptId, deployId } = config.netsuite.restlet;
+  return publicar(scriptId, deployId, { action: 'updateIFStatus', internalId: ifId });
+};
+
+module.exports = { llamar, enviarIF, TIMEOUT_MS };

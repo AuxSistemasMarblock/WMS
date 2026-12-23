@@ -17,7 +17,7 @@ const { getExistencias } = require('./existenciasService');
 const { obtenerNombreUbicacion } = require('./casosService');
 const { esVisibleParaUbicacion } = require('./locationScope');
 
-const { EPS, redondear, lotesEn, todosLosLotes, cambiosPendientes } = reglas;
+const { EPS, redondear, lotesEn, todosLosLotes, cambiosPendientes, normalizarLote } = reglas;
 
 const numeroEnv = (nombre, defecto) => {
   const n = Number(process.env[nombre]);
@@ -27,7 +27,10 @@ const VARIACION_PCT = numeroEnv('TRANSFERENCIAS_VARIACION_PCT', 5);
 const ALERTA_HORAS = numeroEnv('TRANSFERENCIAS_ALERTA_HORAS', 48);
 // Pasado este tiempo sin terminar, el proceso que la ejecutaba ya no existe
 const OPERACION_VENCIDA_MS = 6 * 60 * 1000;
-const ROLES_GLOBALES = ['supply_chain', 'admin'];
+const ROLES_GLOBALES = ['supply_chain', 'admin', 'lider'];
+// Quienes operan el escáner de salidas
+const ROLES_SALIDA = ['aux_almacen', 'jefe_almacen', 'lider', 'admin'];
+const FIRMAS_SALIDA = ['auxAlmacen', 'jefeAlmacen'];
 
 const activa = () => process.env.TRANSFERENCIAS_ACTIVAS === 'true';
 
@@ -45,7 +48,6 @@ const enteroPositivo = (v, campo) => {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : fallar(400, `${campo} debe ser un entero mayor que 0`);
 };
-const normalizarLote = v => texto(v).replace(/\s+/g, ' ').toUpperCase();
 
 // ============================================================
 // Base de datos
@@ -147,6 +149,11 @@ async function ejecutarPaso({ action, datos }, avance) {
       // Un intento anterior ya la eliminó
       if (e.code !== 'RCRD_DSNT_EXIST') throw e;
     }
+    return;
+  }
+
+  if (action === 'enviarIF') {
+    await netsuite.enviarIF(datos.ifId);
     return;
   }
 
@@ -548,6 +555,47 @@ async function incidencia(id, usuario, d) {
   }, [{ action: 'eliminarIF', datos: { ifId: t.if_id, toId: t.to_id } }]);
 }
 
+// ============================================================
+// Salida en el contenedor (escáner de salidas)
+// ============================================================
+
+/** Transferencia dueña de una IF, o null si la IF es de una venta o de una TO ajena al WMS. */
+async function buscarPorIF(ifId) {
+  if (!ifId) return null;
+  const { data, error } = await supabase.from('transferencias').select(SELECT).eq('if_id', String(ifId)).maybeSingle();
+  revisarError(error);
+  return data ? ordenar(data) : null;
+}
+
+/** Ids de las IF que el escáner debe tratar como transferencia. */
+async function ifsPorEnviar() {
+  const { data, error } = await supabase.from('transferencias').select('if_id')
+    .in('estado', ['preparada', 'en_riel']).not('if_id', 'is', null);
+  revisarError(error);
+  return new Set(data.map(t => String(t.if_id)));
+}
+
+/** Firmas completas y material correcto: la IF pasa a Shipped. Repetirla no la envía dos veces. */
+async function enviar(id, usuario, { items, firmas }, subirFirmas) {
+  if (!ROLES_SALIDA.includes(usuario.rol)) fallar(403, 'Tu rol no puede registrar la salida');
+  let t = await leerVisible(id, usuario);
+  if (t.estado === 'enviada') return vista(t);
+  // Ya se firmó y solo falta saber si NetSuite la envió
+  if (t.operacion?.evento === 'enviada') return reintentar(id, usuario);
+
+  t = await abrir(id, usuario, ['en_riel']);
+  if (FIRMAS_SALIDA.some(f => !/^data:image\/png;base64,\S+/.test(firmas?.[f] || ''))) {
+    fallar(400, 'La salida necesita las firmas del Auxiliar y del Jefe de Almacén', 'FIRMAS');
+  }
+  if (reglas.compararSalida(t, items).length) {
+    fallar(409, 'Las placas escaneadas no coinciden con la transferencia', 'CONFRONTA');
+  }
+  await subirFirmas(FIRMAS_SALIDA);
+  return guardar(t, usuario, 'enviada', {
+    cabecera: { estado: 'enviada' }, datos: { placas: items.length, if_tranid: t.if_tranid }
+  }, [{ action: 'enviarIF', datos: { ifId: t.if_id } }]);
+}
+
 async function cancelar(id, usuario, d) {
   const t = await abrir(id, usuario, reglas.ABIERTOS, d.version);
   const motivo = textoRequerido(d.motivo, 'motivo');
@@ -565,5 +613,6 @@ async function cancelar(id, usuario, d) {
 module.exports = {
   catalogos, existencias, listar, detalle, disponibles,
   crear, confirmar, autorizar, revisarLote, proponerCambio, decidirCambio,
-  cerrarRevision, aprobar, enRiel, incidencia, cancelar, reintentar
+  cerrarRevision, aprobar, enRiel, incidencia, cancelar, reintentar,
+  buscarPorIF, ifsPorEnviar, enviar
 };
