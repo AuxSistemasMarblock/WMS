@@ -61,6 +61,7 @@ const ESTADOS = {
   solicitada: ['Por apartar', 'pendiente'],
   por_autorizar: ['Carrito por autorizar', 'pendiente'],
   en_revision: ['En revisión física', 'curso'],
+  por_aprobar: ['Por crear IF', 'pendiente'],
   preparada: ['Lista para riel', 'curso'],
   en_riel: ['En riel', 'curso'],
   enviada: ['Enviada', 'aprobado'],
@@ -69,7 +70,7 @@ const ESTADOS = {
 const PASOS = [
   ['Solicitud', ['solicitada']],
   ['Autorización', ['por_autorizar']],
-  ['Revisión', ['en_revision']],
+  ['Revisión', ['en_revision', 'por_aprobar']],
   ['IF lista', ['preparada']],
   ['En riel', ['en_riel']],
   ['Enviada', ['enviada']]
@@ -79,12 +80,16 @@ const EVENTOS = {
   carrito_autorizado: 'Carrito autorizado', carrito_devuelto: 'Carrito devuelto al Jefe',
   lote_revisado: 'Lote revisado', cambio_propuesto: 'Cambio propuesto',
   cambio_aprobado: 'Cambio aprobado', cambio_rechazado: 'Cambio rechazado',
-  if_creada: 'IF creada', en_riel: 'Material en riel', enviada: 'Transferencia enviada', incidencia: 'Incidencia',
+  if_creada: 'IF creada', en_riel: 'Material en riel', enviada: 'Transferencia enviada', incidencia: 'Problema confirmado, IF eliminada',
+  revision_cerrada: 'Revisión terminada', revision_devuelta: 'Devuelta a revisión',
+  incidencia_reportada: 'Problema reportado', incidencia_descartada: 'Problema descartado',
   cancelada: 'Transferencia cancelada', operacion_fallida: 'Falló la operación en NetSuite'
 };
+// Crean o eliminan documentos en NetSuite: el Auxiliar no las reintenta
+const SOLO_JEFE = ['material_apartado', 'if_creada', 'incidencia', 'cancelada'];
 const PENDIENTE = {
   solicitada: 'Apartar lotes', por_autorizar: 'Autorizar carrito', en_revision: 'Revisar placas',
-  preparada: 'Llevar al riel', en_riel: 'Escanear la salida'
+  por_aprobar: 'Crear IF', preparada: 'Llevar al riel', en_riel: 'Escanear la salida'
 };
 const CAMBIOS = { sustituir: 'Cambiar lote', agregar: 'Agregar lote', quitar: 'Quitar lote', ajustar: 'Reducir m²' };
 
@@ -128,6 +133,8 @@ const state = {
 const es = (...roles) => roles.includes(state.rol) || state.rol === 'admin';
 const esSupply = () => es('supply_chain');
 const esJefe = () => es('jefe_almacen');
+/** Problema reportado con la IF ya creada: lo decide el Jefe. */
+const conProblema = t => ['preparada', 'en_riel'].includes(t.estado) && t.requiere_aprobacion;
 const esAlmacen = () => es('aux_almacen', 'jefe_almacen');
 
 // Cada navegación invalida las respuestas de la anterior
@@ -304,6 +311,7 @@ function pintarLista(abiertas, otras) {
 /** Qué sigue en esa transferencia, dicho como acción. */
 function queFalta(t) {
   if (t.operacion) return 'Terminar en NetSuite';
+  if (conProblema(t)) return 'Decidir: problema reportado';
   const cambios = pendientesDe(t);
   // A quien le quedan lotes por revisar se le pide eso; la decisión es de otro
   const revisa = t.pendiente_de.includes(state.rol) && !cambios.some(c => puedeDecidir(t, c));
@@ -361,7 +369,7 @@ function pintarPanel() {
     <div class="cart-footer tr-pie">
       ${decide ? `<button class="btn btn-primary btn-wide" data-accion="${decide[0]}">${decide[1]}</button>
         <button class="btn btn-ghost" data-accion="${decide[2]}">${decide[3]}</button>` : ''}
-      <a class="btn ${sigue ? 'btn-primary btn-wide' : 'btn-secondary'}" href="#${t.id}">${sigue ? PENDIENTE[t.estado] : 'Ver todo'}</a>
+      <a class="btn ${sigue ? 'btn-primary btn-wide' : 'btn-secondary'}" href="#${t.id}">${sigue ? (conProblema(t) ? 'Ver problema' : PENDIENTE[t.estado]) : 'Ver todo'}</a>
     </div>`;
 }
 
@@ -742,7 +750,7 @@ function avisosHTML(t) {
     const que = esc(EVENTOS[t.operacion.evento] || t.operacion.evento);
     html += t.operacion.retomable
       ? `<div class="tr-aviso error" role="alert"><b>Quedó una operación sin terminar en NetSuite</b> (${que}).${t.operacion.error ? ` ${esc(t.operacion.error)}.` : ''}
-          Reintentar no duplica la TO ni la IF.<br><button class="btn btn-primary" data-accion="reintentar">Reintentar</button></div>`
+          ${state.rol === 'aux_almacen' && SOLO_JEFE.includes(t.operacion.evento) ? 'La reintenta el Jefe de Almacén.' : 'Reintentar no duplica la TO ni la IF.<br><button class="btn btn-primary" data-accion="reintentar">Reintentar</button>'}</div>`
       : `<div class="tr-aviso alerta">NetSuite está procesando un cambio (${que}). <button class="btn btn-ghost chico" data-accion="recargar">Actualizar</button></div>`;
   }
   if (t.sin_avance) html += '<div class="tr-aviso error">Esta transferencia no ha avanzado y mantiene material comprometido.</div>';
@@ -751,9 +759,20 @@ function avisosHTML(t) {
     html += `<div class="tr-aviso alerta"><b>Supply Chain debe autorizar el carrito.</b> El material ya está apartado.<ul>${t.motivos_autorizacion.map(m => `<li>${esc(
       m.tipo === 'cantidad' ? `${cual(m.sku)}: se apartaron ${m2(m.apartado)} de ${m2(m.solicitado)}` : `${cual(m.sku)}: no se usó el lote sugerido ${m.lotes.join(', ')}`)}</li>`).join('')}</ul></div>`;
   }
+  if (t.estado === 'por_aprobar') {
+    const cambios = t.cambios.filter(c => c.estado === 'aprobado').map(c => {
+      const original = t.lineas.flatMap(l => l.lotes).find(x => x.id === c.original_id)?.lote;
+      return `<li>${CAMBIOS[c.tipo]}: ${esc([original, c.nuevo_lote].filter(Boolean).join(' → '))}</li>`;
+    }).join('');
+    html += `<div class="tr-aviso alerta"><b>${esJefe() ? 'Revisión terminada: falta crear la IF.' : 'El Jefe de Almacén debe crear la IF.'}</b>${cambios ? ` Cambios aprobados en la revisión:<ul>${cambios}</ul>` : ' No hubo cambios de lote.'}</div>`;
+  }
+  if (conProblema(t)) {
+    const d = (t.eventos || []).filter(e => e.evento === 'incidencia_reportada').at(-1)?.datos;
+    html += `<div class="tr-aviso error"><b>${esJefe() ? 'Reportaron un problema.' : 'Problema reportado: lo decide el Jefe de Almacén.'}</b> ${d ? `${esc(d.motivo)}. Lotes: ${esc(d.afectados.map(x => x.lote).join(', '))}.` : ''} Mientras tanto no puede salir.</div>`;
+  }
   // Por qué regresó: el último evento que no es un intento contra NetSuite
   const ultimo = (t.eventos || []).filter(e => !e.evento.startsWith('operacion_')).at(-1);
-  if (['carrito_devuelto', 'incidencia'].includes(ultimo?.evento)) {
+  if (['carrito_devuelto', 'revision_devuelta', 'incidencia'].includes(ultimo?.evento)) {
     html += `<div class="tr-aviso alerta"><b>${EVENTOS[ultimo.evento]}:</b> ${esc(ultimo.datos.comentario || ultimo.datos.motivo)}</div>`;
   }
   return html;
@@ -763,11 +782,14 @@ function accionesHTML(t) {
   const b = (accion, texto, clase = 'btn-primary') => `<button class="btn ${clase}" data-accion="${accion}">${texto}</button>`;
   const botones = [];
   if (t.estado === 'por_autorizar' && esSupply()) botones.push(b('autorizar', 'Autorizar carrito'), b('devolver-carrito', 'Devolver al Jefe', 'btn-ghost'));
-  if (t.estado === 'preparada' && esAlmacen()) botones.push(b('en-riel', 'En riel'));
-  if (t.estado === 'en_riel' && esAlmacen()) {
+  if (t.estado === 'por_aprobar' && esJefe()) botones.push(b('crear-if', 'Crear IF'), b('devolver-revision', 'Devolver a revisión', 'btn-ghost'));
+  const problema = conProblema(t);
+  if (problema && esJefe()) botones.push(b('confirmar-problema', 'Eliminar IF y revisar otra vez'), b('descartar-problema', 'No hay problema', 'btn-ghost'));
+  if (!problema && t.estado === 'preparada' && esAlmacen()) botones.push(b('en-riel', 'En riel'));
+  if (!problema && t.estado === 'en_riel' && esAlmacen()) {
     botones.push(`<a class="btn btn-primary" href="index.html">Ir al escáner</a><span class="tr-sub">Para la salida, elige ${esc(t.if_tranid)} y escanea todas las placas.</span>`);
   }
-  if (['preparada', 'en_riel'].includes(t.estado)) botones.push(b('incidencia', 'Reportar problema', 'btn-ghost'));
+  if (!problema && ['preparada', 'en_riel'].includes(t.estado)) botones.push(b('incidencia', 'Reportar problema', 'btn-ghost'));
   if (esSupply() && !['enviada', 'cancelada'].includes(t.estado)) botones.push(b('cancelar', 'Cancelar transferencia', 'btn-stop fin'));
   return botones.length ? `<div class="tr-acciones">${botones.join('')}</div>` : '';
 }
@@ -838,6 +860,7 @@ function historialHTML(t) {
       const d = e.datos;
       const lotes = (d.cambios || []).map(c => c.nuevo_lote).filter(Boolean)
         .concat(e.evento === 'lote_revisado' ? (d.lotes_antes || []).map(x => `${x.lote}: ${d.lotes[0].placas} placas`) : [])
+        .concat((d.afectados || []).map(x => x.lote))
         .concat(e.evento === 'material_apartado' ? d.lotes.filter(x => x.estado === 'apartado')
           .map(x => `${x.lote || d.lotes_antes?.find(a => a.id === x.id)?.lote} (${m2(x.m2)})`) : []);
       const nota = [e.evento === 'cambio_propuesto' ? CAMBIOS[d.cambios[0].tipo] : '', lotes.join(', '), d.motivo || d.cambios?.[0]?.motivo, d.comentario || d.cambios?.[0]?.comentario, d.error].filter(Boolean).join(' · ');
@@ -1438,20 +1461,46 @@ const ACCIONES = {
     if (r) await actuar(`/cambios/${id}/decidir`, { aprobar: false, ...r }, { texto: 'Actualizando la TO…', ...NS, exito: 'Cambio rechazado' });
   },
   'cerrar-revision': async () => {
-    const r = await pedir({ titulo: 'Terminar revisión', boton: 'Terminar y crear IF', texto: 'Se creará la IF con los lotes revisados.' });
-    if (r) await actuar('/cerrar-revision', {}, { texto: 'Creando la IF…', ...NS, exito: 'IF creada' });
+    const crea = esJefe();
+    const r = await pedir({
+      titulo: 'Terminar revisión', boton: crea ? 'Terminar y crear IF' : 'Terminar',
+      texto: crea ? 'Se creará la IF con los lotes revisados.' : 'El Jefe de Almacén recibirá la transferencia para crear la IF.'
+    });
+    if (r) await actuar('/cerrar-revision', {}, crea ? { texto: 'Creando la IF…', ...NS, exito: 'IF creada' } : { exito: 'Enviada al Jefe de Almacén' });
+  },
+  'crear-if': async () => {
+    const r = await pedir({ titulo: 'Crear IF', boton: 'Crear IF', texto: 'Se creará en NetSuite con los lotes revisados.' });
+    if (r) await actuar('/crear-if', {}, { texto: 'Creando la IF…', ...NS, exito: 'IF creada' });
+  },
+  'devolver-revision': async () => {
+    const r = await pedir({ titulo: 'Devolver a revisión', boton: 'Devolver', texto: 'El material sigue apartado.', campos: [comentario()] });
+    if (r) await actuar('/devolver-revision', r, { exito: 'Devuelta a revisión' });
   },
   'en-riel': async () => {
     const r = await pedir({ titulo: 'Material en riel', boton: 'Está en riel', texto: `${state.t.if_tranid} aparecerá en el escáner para la salida.` });
     if (r) await actuar('/en-riel', {}, { texto: 'Actualizando la IF…', ...NS, exito: 'Lista para escanear la salida' });
   },
   incidencia: async () => {
+    const elimina = esJefe();
     const r = await pedir({
-      titulo: 'Reportar problema', boton: 'Regresar a revisión', peligro: true,
-      texto: `Se eliminará ${state.t.if_tranid} y los lotes que marques se revisarán otra vez. El material sigue apartado.`,
+      titulo: 'Reportar problema', boton: elimina ? 'Regresar a revisión' : 'Reportar', peligro: elimina,
+      texto: elimina ? `Se eliminará ${state.t.if_tranid} y los lotes que marques se revisarán otra vez. El material sigue apartado.`
+        : 'La transferencia se detiene hasta que el Jefe de Almacén decida si se revisa otra vez.',
       campos: [{ nombre: 'lotes', etiqueta: 'Lotes con problema', tipo: 'casillas', opciones: lotesDe(state.t, 'apartado').map(x => ({ valor: x.id, texto: x.lote })) }, MOTIVO]
     });
-    if (r) await actuar('/incidencia', { motivo: r.motivo, lotes: r.lotes.map(Number) }, { texto: 'Eliminando la IF…', ...NS, exito: 'Regresó a revisión' });
+    if (r) await actuar('/incidencia', { motivo: r.motivo, lotes: r.lotes.map(Number) },
+      elimina ? { texto: 'Eliminando la IF…', ...NS, exito: 'Regresó a revisión' } : { exito: 'Reportado al Jefe de Almacén' });
+  },
+  'confirmar-problema': async () => {
+    const r = await pedir({
+      titulo: 'Eliminar la IF', boton: 'Eliminar IF', peligro: true,
+      texto: `Se eliminará ${state.t.if_tranid} y los lotes reportados se revisarán otra vez. El material sigue apartado.`
+    });
+    if (r) await actuar('/incidencia/resolver', { confirmar: true }, { texto: 'Eliminando la IF…', ...NS, exito: 'Regresó a revisión' });
+  },
+  'descartar-problema': async () => {
+    const r = await pedir({ titulo: 'No hay problema', boton: 'Continuar', texto: `${state.t.if_tranid} sigue como está y la transferencia puede avanzar.`, campos: [comentario()] });
+    if (r) await actuar('/incidencia/resolver', { confirmar: false, ...r }, { exito: 'La transferencia continúa' });
   },
   cancelar: async () => {
     const r = await pedir({

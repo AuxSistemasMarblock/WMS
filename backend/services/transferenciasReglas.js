@@ -8,7 +8,7 @@
 const EPS = 1e-5;
 const redondear = n => Math.round(Number(n) * 1e5) / 1e5;
 
-const ABIERTOS = ['solicitada', 'por_autorizar', 'en_revision', 'preparada', 'en_riel'];
+const ABIERTOS = ['solicitada', 'por_autorizar', 'en_revision', 'por_aprobar', 'preparada', 'en_riel'];
 
 const todosLosLotes = t => t.lineas.flatMap(l => l.lotes);
 const lotesEn = (t, ...estados) => todosLosLotes(t).filter(x => estados.includes(x.estado));
@@ -126,10 +126,18 @@ function quienDecide(t, cambio) {
   return fueraDeVariacion(linea) ? 'supply_chain' : 'jefe_almacen';
 }
 
+/**
+ * Alguien reportó un problema con la IF ya creada y el Jefe no ha decidido.
+ * La columna se llama `requiere_aprobacion` (migración 0011).
+ */
+const conProblema = t => ['preparada', 'en_riel'].includes(t.estado) && t.requiere_aprobacion;
+
 /** Roles que tienen el siguiente paso, para la bandeja. */
 function pendienteDe(t) {
+  if (conProblema(t)) return ['jefe_almacen'];
   switch (t.estado) {
-    case 'solicitada': return ['jefe_almacen'];
+    case 'solicitada':
+    case 'por_aprobar': return ['jefe_almacen']; // el Jefe crea la IF
     case 'por_autorizar': return ['supply_chain'];
     case 'en_revision': {
       const cambios = cambiosPendientes(t);
@@ -146,5 +154,5 @@ function pendienteDe(t) {
 
 module.exports = {
   EPS, ABIERTOS, redondear, todosLosLotes, lotesEn, cambiosPendientes, m2Apartados, fueraDeVariacion,
-  conLotes, lineasNetSuite, mismosLotes, normalizarLote, compararSalida, motivosAutorizacion, parcheAlAprobar, quienDecide, pendienteDe
+  conLotes, lineasNetSuite, mismosLotes, normalizarLote, compararSalida, motivosAutorizacion, parcheAlAprobar, quienDecide, conProblema, pendienteDe
 };

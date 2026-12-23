@@ -37,8 +37,11 @@ module.exports = {
   postCambio: responder(({ ids, usuario, datos }) => servicio.proponerCambio(ids.id, usuario, datos)),
   postDecidirCambio: responder(({ ids, usuario, datos }) => servicio.decidirCambio(ids.id, ids.cambioId, usuario, datos)),
   postCerrarRevision: responder(({ ids, usuario, datos }) => servicio.cerrarRevision(ids.id, usuario, datos)),
+  postCrearIF: responder(({ ids, usuario, datos }) => servicio.crearIF(ids.id, usuario, datos)),
+  postDevolverRevision: responder(({ ids, usuario, datos }) => servicio.devolverRevision(ids.id, usuario, datos)),
   postEnRiel: responder(({ ids, usuario, datos }) => servicio.enRiel(ids.id, usuario, datos)),
   postIncidencia: responder(({ ids, usuario, datos }) => servicio.incidencia(ids.id, usuario, datos)),
+  postResolverIncidencia: responder(({ ids, usuario, datos }) => servicio.resolverIncidencia(ids.id, usuario, datos)),
   postCancelar: responder(({ ids, usuario, datos }) => servicio.cancelar(ids.id, usuario, datos)),
   postReintentar: responder(({ ids, usuario }) => servicio.reintentar(ids.id, usuario))
 };

@@ -31,8 +31,11 @@ router.post('/:id/lotes/:loteId/revisar', ALMACEN, c.postRevisarLote);
 router.post('/:id/cambios', ALMACEN, c.postCambio);
 router.post('/:id/cambios/:cambioId/decidir', DECIDE, c.postDecidirCambio);
 router.post('/:id/cerrar-revision', ALMACEN, c.postCerrarRevision);
+router.post('/:id/crear-if', JEFE, c.postCrearIF);
+router.post('/:id/devolver-revision', JEFE, c.postDevolverRevision);
 router.post('/:id/en-riel', ALMACEN, c.postEnRiel);
 router.post('/:id/incidencia', TODOS, c.postIncidencia);
+router.post('/:id/incidencia/resolver', JEFE, c.postResolverIncidencia);
 router.post('/:id/cancelar', SUPPLY, c.postCancelar);
 router.post('/:id/reintentar', TODOS, c.postReintentar);
 

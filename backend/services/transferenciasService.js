@@ -31,6 +31,8 @@ const OPERACION_VENCIDA_MS = 6 * 60 * 1000;
 const ROLES_GLOBALES = ['supply_chain', 'admin', 'lider'];
 // Quienes operan el escáner de salidas
 const ROLES_SALIDA = ['aux_almacen', 'jefe_almacen', 'lider', 'admin'];
+// Crean o eliminan documentos en NetSuite: el Auxiliar tampoco las reintenta
+const SOLO_JEFE = ['material_apartado', 'if_creada', 'incidencia', 'cancelada'];
 const FIRMAS_SALIDA = ['auxAlmacen', 'jefeAlmacen'];
 
 const activa = () => process.env.TRANSFERENCIAS_ACTIVAS === 'true';
@@ -222,6 +224,9 @@ async function reintentar(id, usuario) {
   const t = await leerVisible(id, usuario);
   if (!t.operacion) fallar(409, 'No hay ninguna operación pendiente', 'ESTADO');
   if (!operacionRetomable(t.operacion)) fallar(409, 'La operación sigue en proceso', 'OPERACION_EN_CURSO');
+  if (usuario.rol === 'aux_almacen' && SOLO_JEFE.includes(t.operacion.evento)) {
+    fallar(403, 'Esta operación la reintenta el Jefe de Almacén');
+  }
   const { error, ...anterior } = t.operacion;
   const operacion = { ...anterior, iniciada_at: new Date().toISOString() };
   const { version } = await aplicar(id, t.version, 'operacion_iniciada', usuario.id, {
@@ -516,33 +521,78 @@ async function decidirCambio(id, cambioId, usuario, d) {
   }, cambio.tipo === 'agregar' ? [] : [pasoLotes(nueva)]);
 }
 
-/** La IF siempre la crea el almacén: cada cambio ya se aprobó durante la revisión. */
+/** El Jefe crea la IF al terminar; si termina el Auxiliar, queda pendiente de que el Jefe la cree. */
 async function cerrarRevision(id, usuario, d) {
   const t = await abrir(id, usuario, ['en_revision'], d.version);
   if (cambiosPendientes(t).length) fallar(409, 'Hay cambios por decidir');
   const faltan = lotesEn(t, 'apartado').filter(x => !x.revisado_at);
   if (faltan.length) fallar(409, `Falta revisar: ${faltan.map(x => x.lote).join(', ')}`);
-  return guardar(t, usuario, 'if_creada', { cabecera: { estado: 'preparada' } }, [pasoIF(t)]);
+  if (usuario.rol === 'aux_almacen') {
+    return guardar(t, usuario, 'revision_cerrada', { cabecera: { estado: 'por_aprobar' } });
+  }
+  return guardarIF(t, usuario);
+}
+
+const guardarIF = (t, usuario) => guardar(t, usuario, 'if_creada',
+  { cabecera: { estado: 'preparada', requiere_aprobacion: false } }, [pasoIF(t)]);
+
+async function crearIF(id, usuario, d) {
+  return guardarIF(await abrir(id, usuario, ['por_aprobar'], d.version), usuario);
+}
+
+async function devolverRevision(id, usuario, d) {
+  const t = await abrir(id, usuario, ['por_aprobar'], d.version);
+  return guardar(t, usuario, 'revision_devuelta', {
+    cabecera: { estado: 'en_revision' }, datos: { comentario: textoRequerido(d.comentario, 'comentario') }
+  });
+}
+
+/** Con un problema reportado, la IF no avanza hasta que el Jefe decida. */
+function sinProblema(t) {
+  if (reglas.conProblema(t)) fallar(409, 'Hay un problema reportado. El Jefe de Almacén debe resolverlo en Transferencias.', 'PROBLEMA');
+  return t;
 }
 
 async function enRiel(id, usuario, d) {
-  const t = await abrir(id, usuario, ['preparada'], d.version);
+  const t = sinProblema(await abrir(id, usuario, ['preparada'], d.version));
   return guardar(t, usuario, 'en_riel', { cabecera: { estado: 'en_riel' } },
     [{ action: 'empacarIF', datos: { ifId: t.if_id, toId: t.to_id } }]);
 }
 
-/** Problema antes de enviar: se elimina la IF y los lotes afectados se revisan otra vez. */
+/** Se elimina la IF y los lotes afectados se revisan otra vez. */
+const eliminarIF = (t, usuario, motivo, afectados) => guardar(t, usuario, 'incidencia', {
+  cabecera: { estado: 'en_revision', requiere_aprobacion: false, if_id: null, if_tranid: null, if_intento: t.if_intento + 1 },
+  lotes: afectados.map(x => ({ id: x.id, placas: null, revisado_por: null, revisado_at: null })),
+  datos: { motivo, if_tranid: t.if_tranid }
+}, [{ action: 'eliminarIF', datos: { ifId: t.if_id, toId: t.to_id } }]);
+
+/** Problema antes de enviar. El Jefe elimina la IF; los demás lo reportan para que él decida. */
 async function incidencia(id, usuario, d) {
-  const t = await abrir(id, usuario, ['preparada', 'en_riel'], d.version);
+  const t = sinProblema(await abrir(id, usuario, ['preparada', 'en_riel'], d.version));
   const motivo = textoRequerido(d.motivo, 'motivo');
   const ids = (Array.isArray(d.lotes) ? d.lotes : []).map(Number);
   const afectados = lotesEn(t, 'apartado').filter(x => ids.includes(x.id));
   if (!afectados.length || afectados.length !== new Set(ids).size) fallar(400, 'Indica los lotes con problema');
-  return guardar(t, usuario, 'incidencia', {
-    cabecera: { estado: 'en_revision', if_id: null, if_tranid: null, if_intento: t.if_intento + 1 },
-    lotes: afectados.map(x => ({ id: x.id, placas: null, revisado_por: null, revisado_at: null })),
-    datos: { motivo, if_tranid: t.if_tranid }
-  }, [{ action: 'eliminarIF', datos: { ifId: t.if_id, toId: t.to_id } }]);
+  if (['jefe_almacen', 'admin'].includes(usuario.rol)) return eliminarIF(t, usuario, motivo, afectados);
+  return guardar(t, usuario, 'incidencia_reportada', {
+    cabecera: { requiere_aprobacion: true },
+    datos: { motivo, afectados: afectados.map(x => ({ id: x.id, lote: x.lote })) }
+  });
+}
+
+async function resolverIncidencia(id, usuario, d) {
+  const t = await abrir(id, usuario, ['preparada', 'en_riel'], d.version);
+  if (!reglas.conProblema(t)) fallar(409, 'No hay ningún problema reportado', 'ESTADO');
+  if (d.confirmar !== true) {
+    return guardar(t, usuario, 'incidencia_descartada', {
+      cabecera: { requiere_aprobacion: false }, datos: { comentario: textoRequerido(d.comentario, 'comentario') }
+    });
+  }
+  const { data, error } = await supabase.from('transferencia_eventos').select('datos')
+    .eq('transferencia_id', id).eq('evento', 'incidencia_reportada').order('id', { ascending: false }).limit(1).single();
+  revisarError(error);
+  const ids = data.datos.afectados.map(x => x.id);
+  return eliminarIF(t, usuario, data.datos.motivo, lotesEn(t, 'apartado').filter(x => ids.includes(x.id)));
 }
 
 // ============================================================
@@ -573,7 +623,7 @@ async function enviar(id, usuario, { items, firmas }, subirFirmas) {
   // Ya se firmó y solo falta saber si NetSuite la envió
   if (t.operacion?.evento === 'enviada') return reintentar(id, usuario);
 
-  t = await abrir(id, usuario, ['en_riel']);
+  t = sinProblema(await abrir(id, usuario, ['en_riel']));
   if (FIRMAS_SALIDA.some(f => !/^data:image\/png;base64,\S+/.test(firmas?.[f] || ''))) {
     fallar(400, 'La salida necesita las firmas del Auxiliar y del Jefe de Almacén', 'FIRMAS');
   }
@@ -593,7 +643,7 @@ async function cancelar(id, usuario, d) {
   if (t.if_id) pasos.push({ action: 'eliminarIF', datos: { ifId: t.if_id, toId: t.to_id } });
   if (t.to_id) pasos.push({ action: 'cancelarTO', datos: { toId: t.to_id } });
   return guardar(t, usuario, 'cancelada', {
-    cabecera: { estado: 'cancelada', motivo_cancelacion: motivo, if_id: null, if_tranid: null },
+    cabecera: { estado: 'cancelada', requiere_aprobacion: false, motivo_cancelacion: motivo, if_id: null, if_tranid: null },
     lotes: todosLosLotes(t).filter(x => x.estado !== 'liberado').map(x => ({ id: x.id, estado: 'liberado' })),
     cambios: cambiosPendientes(t).map(c => ({ id: c.id, estado: 'cancelado' })),
     datos: { motivo, if_tranid: t.if_tranid }
@@ -603,6 +653,6 @@ async function cancelar(id, usuario, d) {
 module.exports = {
   catalogos, existencias, listar, detalle, disponibles,
   crear, confirmar, autorizar, revisarLote, proponerCambio, decidirCambio,
-  cerrarRevision, enRiel, incidencia, cancelar, reintentar,
-  buscarPorIF, ifsPorEnviar, enviar
+  cerrarRevision, crearIF, devolverRevision, enRiel, incidencia, resolverIncidencia, cancelar, reintentar,
+  buscarPorIF, ifsPorEnviar, sinProblema, enviar
 };

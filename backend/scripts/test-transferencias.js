@@ -212,6 +212,15 @@ async function main() {
   await revisar(t, '10');
   await revisar(t, '11');
   t = await ok(AUX, 'POST', `/${t.id}/cerrar-revision`);
+  assert.deepStrictEqual([t.estado, t.if_id, t.pendiente_de], ['por_aprobar', null, ['jefe_almacen']]); // el Auxiliar no crea la IF
+  await error(403, AUX, 'POST', `/${t.id}/crear-if`);
+  await error(403, SC, 'POST', `/${t.id}/crear-if`);
+  await error(403, AUX, 'POST', `/${t.id}/devolver-revision`, { comentario: 'x' });
+  await error(400, JEFE, 'POST', `/${t.id}/devolver-revision`);
+  t = await ok(JEFE, 'POST', `/${t.id}/devolver-revision`, { comentario: 'cuenta otra vez' });
+  assert.strictEqual(t.estado, 'en_revision');
+  await ok(AUX, 'POST', `/${t.id}/cerrar-revision`);
+  t = await ok(JEFE, 'POST', `/${t.id}/crear-if`);
   assert.strictEqual(t.estado, 'preparada');
   assert.strictEqual(ns.docs.get(t.if_id).campos.shipstatus, 'A');
   t = await ok(AUX, 'POST', `/${t.id}/en-riel`);
@@ -221,7 +230,21 @@ async function main() {
   // --- Incidencia ---
   const ifAnterior = t.if_id;
   await error(400, AUX, 'POST', `/${t.id}/incidencia`, { motivo: 'rota', lotes: [] });
-  t = await ok(AUX, 'POST', `/${t.id}/incidencia`, { motivo: 'placa rota', lotes: [lote(t, '10').id] });
+  await error(403, AUX, 'POST', `/${t.id}/incidencia/resolver`, { confirmar: true });
+  await error(409, JEFE, 'POST', `/${t.id}/incidencia/resolver`, { confirmar: true }); // nada reportado
+  const reportar = () => ok(AUX, 'POST', `/${t.id}/incidencia`, { motivo: 'placa rota', lotes: [lote(t, '10').id] });
+  t = await reportar();
+  assert.ok(t.estado === 'en_riel' && t.if_id === ifAnterior && ns.docs.has(ifAnterior)); // el Auxiliar no elimina la IF
+  assert.deepStrictEqual(t.pendiente_de, ['jefe_almacen']);
+  const salidaReportada = { ifTranid: t.if_tranid, ifInternalId: t.if_id, ubicacion_id: 1, items: [{ sku: 'SKU-A', lote: 'L10' }], signatures: {} };
+  await error(409, AUX, 'POST', '/netsuite/confronta-validar', salidaReportada);
+  assert.strictEqual((await error(409, AUX, 'POST', '/netsuite/submit', salidaReportada)).code, 'PROBLEMA');
+  await error(409, AUX, 'POST', `/${t.id}/incidencia`, { motivo: 'otra vez', lotes: [lote(t, '10').id] });
+  await error(400, JEFE, 'POST', `/${t.id}/incidencia/resolver`, { confirmar: false });
+  t = await ok(JEFE, 'POST', `/${t.id}/incidencia/resolver`, { confirmar: false, comentario: 'está bien' });
+  assert.deepStrictEqual([t.estado, t.pendiente_de], ['en_riel', ['aux_almacen', 'jefe_almacen']]);
+  await reportar();
+  t = await ok(JEFE, 'POST', `/${t.id}/incidencia/resolver`, { confirmar: true });
   assert.ok(t.estado === 'en_revision' && !t.if_id && !ns.docs.has(ifAnterior));
   assert.ok(!lote(t, '10').revisado_at && lote(t, '11').revisado_at);
 
@@ -250,12 +273,11 @@ async function main() {
   await error(403, AUX, 'POST', `/${t.id}/cambios/${t.cambios[0].id}/decidir`, { aprobar: true });
   t = await ok(JEFE, 'POST', `/${t.id}/cambios/${t.cambios[0].id}/decidir`, { aprobar: true });
   assert.deepStrictEqual([await libre('10'), await libre('12')], [10, 0]);
-  t = await ok(AUX, 'POST', `/${t.id}/cerrar-revision`);
-  // Aunque hubo cambios, la IF la crea el almacén
+  t = await ok(JEFE, 'POST', `/${t.id}/cerrar-revision`); // si termina el Jefe, crea la IF en el mismo paso
   assert.ok(t.estado === 'preparada' && t.if_id && t.if_id !== ifAnterior);
   t = await cancelar(t);
   assert.deepStrictEqual([t.estado, await libre('11'), await libre('12')], ['cancelada', 10, 10]);
-  pasa('Incidencia, cambio con ambos lotes apartados, IF creada por el almacén y cancelación con IF');
+  pasa('Incidencia, cambio con ambos lotes apartados, IF creada por el Jefe y cancelación con IF');
 
   // --- Lote sugerido y faltante: pasan por Supply Chain ---
   t = await ok(SC, 'POST', '/', solicitud(20, [{ loteId: '10', m2: 10 }]));
@@ -300,7 +322,7 @@ async function main() {
     let s = await ok(SC, 'POST', '/', solicitud(10));
     s = await ok(JEFE, 'POST', `/${s.id}/confirmar`, { lotes: [{ loteId: id, m2: 10 }] });
     await revisar(s, id);
-    await ok(AUX, 'POST', `/${s.id}/cerrar-revision`);
+    await ok(JEFE, 'POST', `/${s.id}/cerrar-revision`);
     return s;
   };
   const png = 'data:image/png;base64,iVBORw0KGgo=';
@@ -378,12 +400,13 @@ async function main() {
   assert.ok(t.estado === 'en_revision' && t.to_id && ns.docs.size === antes); // no duplicó la TO
   await revisar(t, '10');
   falla = { action: 'crearIF', cuando: 'antes' };
-  await error(502, AUX, 'POST', `/${t.id}/cerrar-revision`);
-  t = await ok(AUX, 'POST', `/${t.id}/reintentar`);
+  await error(502, JEFE, 'POST', `/${t.id}/cerrar-revision`);
+  await error(403, AUX, 'POST', `/${t.id}/reintentar`); // reintentar crearía la IF
+  t = await ok(JEFE, 'POST', `/${t.id}/reintentar`);
   assert.strictEqual(t.estado, 'preparada');
   falla = { action: 'eliminarIF', cuando: 'despues' };
-  await error(502, AUX, 'POST', `/${t.id}/incidencia`, { motivo: 'rota', lotes: [lote(t, '10').id] });
-  t = await ok(AUX, 'POST', `/${t.id}/reintentar`); // la IF ya no existe
+  await error(502, JEFE, 'POST', `/${t.id}/incidencia`, { motivo: 'rota', lotes: [lote(t, '10').id] });
+  t = await ok(JEFE, 'POST', `/${t.id}/reintentar`); // la IF ya no existe
   assert.strictEqual(t.estado, 'en_revision');
   await error(409, AUX, 'POST', `/${t.id}/reintentar`);
   pasa('NetSuite rechaza, se corta antes o después: se retoma sin duplicar');

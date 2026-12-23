@@ -639,6 +639,7 @@ const validarConfronta = async (req, res) => {
       return null;
     });
     if (transferencia) {
+      try { transferencias.sinProblema(transferencia); } catch (e) { return res.status(e.status).json({ error: e.message, code: e.code }); }
       const discrepancias = compararSalida(transferencia, items.filter(Boolean));
       return res.json({
         ok: !discrepancias.length, ifTranid, esTransferencia: true, discrepancias,
