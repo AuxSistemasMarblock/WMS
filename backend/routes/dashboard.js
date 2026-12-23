@@ -9,8 +9,8 @@ const controller = require('../controllers/dashboardController');
 const supabase = require('../config/supabase');
 const { verifyToken, requireRole } = require('../middleware/auth');
 
-// WMS 2.0 · R1: 'lider' ve todas las ubicaciones; 'gerente' solo la suya.
-const allowedRoles = ['admin', 'lider', 'gerente'];
+// WMS 2.0 · R1: 'lider' y 'supply_chain' ven todas las ubicaciones; 'gerente' solo la suya.
+const allowedRoles = ['admin', 'lider', 'gerente', 'supply_chain'];
 
 // Memo de ubicacion_id -> nombre (evita repetir la consulta por request).
 const ubicacionNombreCache = new Map();
@@ -20,7 +20,7 @@ const ubicacionNombreCache = new Map();
  * ubicación". Fuerza el filtro `sucursal` al nombre de la ubicación del
  * usuario (el matcher sucursalMatch incluye sus outlets: "MEX" incluye
  * "OUTLET MEX"). Ignora cualquier `sucursal` que intente pasar el cliente.
- * admin y lider no se tocan (visión global con selector).
+ * admin, lider y supply_chain no se tocan (visión global con selector).
  */
 const scopeGerenteSucursal = async (req, res, next) => {
   const rol = String(req.user?.rol ?? '').toLowerCase().trim();
@@ -54,7 +54,7 @@ const scopeGerenteSucursal = async (req, res, next) => {
 // Healthcheck (sin auth)
 router.get('/health', controller.health);
 
-// Endpoints protegidos (requieren JWT y rol admin, lider o gerente)
+// Endpoints protegidos (requieren JWT y rol admin, lider, gerente o supply_chain)
 router.get('/confronta', verifyToken, requireRole(...allowedRoles), scopeGerenteSucursal, controller.getConfrontaFull);
 router.get('/resumen',         verifyToken, requireRole(...allowedRoles), scopeGerenteSucursal, controller.getResumen);
 router.get('/sucursales',      verifyToken, requireRole(...allowedRoles), scopeGerenteSucursal, controller.getSucursales);

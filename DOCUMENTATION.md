@@ -177,7 +177,7 @@ La autenticación se realiza mediante tokens JWT firmados (`HS256`, 24h de expir
 | `jefe_almacen` | `index.html` | ✅ Lectura / Despacho | ✅ Consulta / Impresión | ❌ Sin acceso | ✅ Justifica errores de su ubicación | ❌ Sin acceso |
 | `gerente` | `dashboard.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Auditoría Global (Todas las sucursales) | ✅ Aprueba / Rechaza casos (Líder de Almacén) | ❌ Sin acceso |
 | `admin` | `dashboard.html` | ✅ Control Total | ✅ Control Total | ✅ Auditoría Global (Todas las sucursales) | ✅ Control Total | ✅ Exclusivo Admin |
-| `supply_chain` | `transferencias.html` | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
+| `supply_chain` | `transferencias.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Consulta (Todas las sucursales) | ✅ Solo consulta (Todas las sucursales) | ❌ Sin acceso |
 | `cliente` | `index.html` | ✅ Solo Firma | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 
 > **Rol efectivo en el Gestor de Casos**: el `jefe_almacen` crea y da seguimiento a los casos de las discrepancias de **su** ubicación (respetando las ubicaciones compartidas); el `gerente` opera como **Líder de Almacén** y es el único rol junto con `admin` facultado para **aprobar o rechazar** los casos, adicionalmente a su acceso global al Dashboard.
@@ -192,6 +192,7 @@ El componente `js/nav.js` se ejecuta en `DOMContentLoaded` en todas las páginas
 - **Usuarios `jefe_almacen`**: Se renderizan accesos conmutables a **Escáner**, **Etiquetas** y **Casos**.
 - **Usuarios `gerente`**: Se renderizan accesos a **Dashboard** (con selector global de sucursales) y **Casos** (revisión y aprobación como Líder de Almacén).
 - **Usuarios `admin`**: Se renderizan accesos a **Escáner**, **Etiquetas**, **Dashboard** y **Casos** (control total de la plataforma).
+- **Usuarios `supply_chain`**: Se renderizan accesos a **Confronta**, **Casos** (solo consulta: no crea, aprueba, rechaza ni comenta) y **Transferencias**.
 
 ### 2.3 Modelo de Datos Relacional (PostgreSQL / Supabase)
 

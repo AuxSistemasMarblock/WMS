@@ -149,8 +149,8 @@ const state = {
 
 // =================== CONSTANTES ===================
 // WMS 2.0 · R1: el lider audita/aprueba casos; el gerente queda fuera
-// (solo ve la Confronta de su ubicación).
-const ROLES_PERMITIDOS = ['jefe_almacen', 'lider', 'admin'];
+// (solo ve la Confronta de su ubicación). supply_chain solo consulta.
+const ROLES_PERMITIDOS = ['jefe_almacen', 'lider', 'supply_chain', 'admin'];
 const MIN_OTRO = 15;
 const PAGE_SIZE = 10;
 
@@ -183,7 +183,7 @@ const EVENTOS_LABEL = {
 
 // =================== ROL ===================
 // Clave exacta del rol (sin substrings ni fallback `cargo` — WMS 2.0 · R1)
-const CLAVES_ROL = ['admin', 'jefe_almacen', 'aux_almacen', 'gerente', 'lider', 'cliente'];
+const CLAVES_ROL = ['admin', 'jefe_almacen', 'aux_almacen', 'gerente', 'lider', 'supply_chain', 'cliente'];
 function normalizarRol(raw) {
   const rol = String(raw || '').toLowerCase().trim();
   return CLAVES_ROL.includes(rol) ? rol : '';
@@ -191,11 +191,15 @@ function normalizarRol(raw) {
 // WMS 2.0 · R1: el 'lider' audita y aprueba casos (antes el gerente).
 function esLiderOAdmin() { return state.rol === 'lider' || state.rol === 'admin'; }
 function esAdmin() { return state.rol === 'admin'; }
+// supply_chain ve lo mismo que el lider, sin crear, revisar ni comentar.
+function esSoloConsulta() { return state.rol === 'supply_chain'; }
+function veTodasLasSucursales() { return esLiderOAdmin() || esSoloConsulta(); }
 function getRoleLabel(rol) {
   const roles = {
     'aux_almacen': 'Aux. Almacén',
     'jefe_almacen': 'Jefe de Almacén',
     'lider': 'Líder de Almacén',
+    'supply_chain': 'Supply Chain',
     'gerente': 'Gerente',
     'cliente': 'Cliente',
     'admin': 'Administrador'
@@ -398,9 +402,9 @@ function aplicarRangoInstantaneo(prefix) {
 // caso), "Creados" (casos con folio por aprobar) e "Historial" (todos los
 // estados, filtro default "Todos"). El jefe conserva sus vistas de siempre.
 function tabsPorRol() {
-  if (esLiderOAdmin()) {
+  if (veTodasLasSucursales()) {
     return [
-      { id: 'por-crear', label: 'Por crear', count: null },
+      { id: 'por-crear', label: esSoloConsulta() ? 'Errores sin caso' : 'Por crear', count: null },
       { id: 'creados', label: 'Creados', count: 'tabCountPend' },
       { id: 'historial', label: 'Historial', count: 'tabCountHist' }
     ];
@@ -506,6 +510,7 @@ function tipoPorId(id) {
 
 // =================== VISTA JEFE: ERRORES ===================
 function renderErroresView() {
+  const soloConsulta = esSoloConsulta();
   const f = state.filtros.disc;
   const tipoOpts = TIPOS_DISCREPANCIA.map(t =>
     `<option value="${t.value}"${f.tipo === t.value ? ' selected' : ''}>${escapeHTML(t.label)}</option>`).join('');
@@ -531,23 +536,23 @@ function renderErroresView() {
           🔴 Errores sin caso
           <span class="count-badge text-error" id="countDisc">0</span>
         </div>
-        <div class="table-actions">
+        ${soloConsulta ? '' : `<div class="table-actions">
           <button class="btn btn-primary" type="button" id="btnJustificar" onclick="abrirJustificar()" disabled>
             Justificar selección (<span id="selCount">0</span>)
           </button>
-        </div>
+        </div>`}
       </div>
       <div class="table-wrap">
         <table class="casos-table">
           <colgroup>
-            <col style="width:4%" /><col style="width:8%" /><col style="width:9%" /><col style="width:10%" />
+            ${soloConsulta ? '' : '<col style="width:4%" />'}<col style="width:8%" /><col style="width:9%" /><col style="width:10%" />
             <col style="width:8%" /><col style="width:18%" /><col style="width:18%" /><col style="width:13%" /><col style="width:12%" />
           </colgroup>
           <thead>
             <tr>
-              <th class="cell-center">
+              ${soloConsulta ? '' : `<th class="cell-center">
                 <input type="checkbox" title="Seleccionar todas" onchange="toggleTodasDisc(this.checked)" />
-              </th>
+              </th>`}
               <th>IF</th>
               <th>Fecha</th>
               <th>Sucursal</th>
@@ -681,10 +686,10 @@ function renderDiscTable() {
   tbody.innerHTML = visibles.map(d => {
     const checked = state.discSeleccion.has(Number(d.id)) ? ' checked' : '';
     return `<tr>
-      <td class="cell-center">
+      ${esSoloConsulta() ? '' : `<td class="cell-center">
         <input type="checkbox" data-disc-id="${d.id}"${checked}
           onchange="onDiscCheck(this)" title="Seleccionar para justificar">
-      </td>
+      </td>`}
       <td class="cell-tranid">${escapeHTML(d.if_tranid || '—')}</td>
       <td>${escapeHTML(fmtFecha(d.if_fecha))}</td>
       <td>${escapeHTML(d.sucursal || '—')}</td>
@@ -808,6 +813,7 @@ function filaAuditoriaIF(d) {
 function actualizarBotonDetalle() {
   const btn = $('btnSelDesdeDetalle');
   if (!btn) return;
+  if (esSoloConsulta()) { btn.style.display = 'none'; return; }
   const id = state.discDetalleId;
   const d = (state.discIFActual || []).find(x => Number(x.id) === Number(id));
   const seleccionado = id != null && state.discSeleccion.has(Number(id));
@@ -1217,7 +1223,7 @@ function renderRevisionTable(casos) {
       <td class="col-tipo">${escapeHTML(nombreTipoJustificacion(c))}</td>
       <td>${escapeHTML(c.creador?.nombre_completo || (c.creado_por ? 'Usuario #' + c.creado_por : '—'))}</td>
       <td>${escapeHTML(fmtFechaHora(c.enviado_at || c.created_at))}</td>
-      <td class="cell-center"><button class="btn-detalle" type="button" onclick="abrirDetalleCaso(${Number(c.id)})">${c.estado === 'pendiente_aprobacion' ? 'Revisar' : 'Ver detalle'}</button></td>
+      <td class="cell-center"><button class="btn-detalle" type="button" onclick="abrirDetalleCaso(${Number(c.id)})">${c.estado === 'pendiente_aprobacion' && !esSoloConsulta() ? 'Revisar' : 'Ver detalle'}</button></td>
     </tr>
   `).join('');
   renderPaginacion('pagRev', state.pagina.rev, casos.length, 'cambiarPaginaRev');
@@ -1311,13 +1317,13 @@ function renderDetalleCaso(data) {
     <div class="caso-subtitle">Actividad del caso</div>
     ${renderTimeline(eventos)}
 
-    <div class="form-field" style="margin-top:14px;">
+    ${esSoloConsulta() ? '' : `<div class="form-field" style="margin-top:14px;">
       <label for="detalleComentario">Agregar comentario</label>
       <div class="comentario-box">
         <textarea id="detalleComentario" placeholder="Escribe un comentario para el caso..."></textarea>
         <button class="btn btn-secondary" type="button" onclick="enviarComentario()">Comentar</button>
       </div>
-    </div>
+    </div>`}
 
     ${acciones.length ? `<div class="detalle-actions">${acciones.join('')}</div>` : ''}
   `;
@@ -1514,7 +1520,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const params = new URLSearchParams(window.location.search);
   const casoId = params.get('caso');
-  state.tab = casoId ? (esLiderOAdmin() ? 'historial' : 'mis-casos') : (tabsPorRol()[0].id);
+  state.tab = casoId ? (veTodasLasSucursales() ? 'historial' : 'mis-casos') : (tabsPorRol()[0].id);
 
   renderTabs();
   $('mainApp').style.display = 'flex';

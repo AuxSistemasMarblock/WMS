@@ -64,9 +64,15 @@ function esLiderOAdmin(req) {
   return rol === 'lider' || rol === 'admin';
 }
 
+// Consulta de todas las sucursales. supply_chain solo lee: las acciones siguen
+// pidiendo esLiderOAdmin o ser el creador del caso.
+function veTodasLasSucursales(req) {
+  return esLiderOAdmin(req) || rolDe(req) === 'supply_chain';
+}
+
 /**
  * Indica si una fila (caso o discrepancia) es visible para el usuario.
- * - lider/admin: todo.
+ * - lider/admin/supply_chain: todo.
  * - jefe: su ubicación/sucursal (incluido su outlet) o la whitelist compartida.
  *   (el gerente ya no entra al gestor de casos: solo ve Confronta).
  *
@@ -74,7 +80,7 @@ function esLiderOAdmin(req) {
  * el escáner).
  */
 function esVisibleParaUsuario(req, sucursal, userLocationName) {
-  if (esLiderOAdmin(req)) return true;
+  if (veTodasLasSucursales(req)) return true;
   return esVisibleParaUbicacion(sucursal, userLocationName);
 }
 
@@ -154,7 +160,7 @@ const getDiscrepancias = async (req, res) => {
     let discrepancias = await casosService.listarDiscrepancias({ estado, tipo, sucursal, desde, hasta, if_tranid });
 
     // Scope de ubicación para jefe_almacen.
-    if (!esLiderOAdmin(req)) {
+    if (!veTodasLasSucursales(req)) {
       const ubicacionNombre = await ubicacionDelUsuario(req);
       if (!ubicacionNombre) {
         return res.status(403).json({ error: 'Ubicación no encontrada para el usuario' });
@@ -278,7 +284,7 @@ const getCasos = async (req, res) => {
 
     let casos = await casosService.listarCasos({ estado, sucursal, desde, hasta, if_tranid });
 
-    if (!esLiderOAdmin(req)) {
+    if (!veTodasLasSucursales(req)) {
       const ubicacionNombre = await ubicacionDelUsuario(req);
       if (!ubicacionNombre) {
         return res.status(403).json({ error: 'Ubicación no encontrada para el usuario' });
@@ -304,7 +310,7 @@ const getResumen = async (req, res) => {
   try {
     let casos = await casosService.resumenCasos();
 
-    if (!esLiderOAdmin(req)) {
+    if (!veTodasLasSucursales(req)) {
       const ubicacionNombre = await ubicacionDelUsuario(req);
       if (!ubicacionNombre) {
         return res.status(403).json({ error: 'Ubicación no encontrada para el usuario' });
@@ -336,8 +342,8 @@ const getCasoDetalle = async (req, res) => {
     const caso = await casosService.obtenerCaso(casoId);
     if (!caso) return res.status(404).json({ error: 'Caso no encontrado' });
 
-    // Scope: jefe solo su ubicación o creador; lider/admin todo.
-    if (!esLiderOAdmin(req)) {
+    // Scope: jefe solo su ubicación o creador; lider/admin/supply_chain todo.
+    if (!veTodasLasSucursales(req)) {
       const ubicacionNombre = await ubicacionDelUsuario(req);
       const esCreador = caso.creado_por === req.user?.id;
       const visible = ubicacionNombre && esVisibleParaUsuario(req, caso.sucursal, ubicacionNombre);
