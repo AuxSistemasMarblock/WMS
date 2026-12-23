@@ -15,6 +15,8 @@
  */
 
 const EPS = 0.0001;
+// Obligatorio en el formulario de SO: "Aplicación" = Piso
+const CAMPOS_VENTA = { custbody28: '4' };
 
 async function correr({ llamar, buscarEnEscaner, leerIF }, args, log = console.log) {
   const { origen, destino, articulo, cliente } = args;
@@ -42,7 +44,8 @@ async function correr({ llamar, buscarEnEscaner, leerIF }, args, log = console.l
       reales.some(r => r.loteId === l.loteId && Math.abs(r.cantidad - l.disponible) < EPS));
   };
   const vender = lote => llamar('probarVenta', {
-    clienteId: cliente, ubicacionId: origen, articuloId: articulo, loteId: lote.loteId, cantidad: lote.disponible
+    clienteId: cliente, ubicacionId: origen, articuloId: articulo, loteId: lote.loteId, cantidad: lote.disponible,
+    campos: CAMPOS_VENTA
   });
 
   try {

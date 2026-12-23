@@ -38,7 +38,7 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
     const items = lista();
     base.lineas.forEach(({ lotes, ...l }) => {
       const det = lista();
-      det.filas.push(...lotes.map(x => ({ ...x })));
+      det.filas.push(...lotes.map(x => ({ ...x, previa: true })));
       items.filas.push({ ...l, det });
     });
     return {
@@ -54,7 +54,9 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
           if (Math.abs(suma - l.quantity) > 1e-4) throw new Error('Detalle de inventario no cuadra');
           if (tipo === 'itemfulfillment' || !aparta) continue;
           for (const x of l.lotes) {
-            if (x.quantity > fisico[x.issueinventorynumber] - comprometido(x.issueinventorynumber, id) + 1e-4) {
+            // Como NetSuite: volver a agregar un lote que la propia TO ya aparta se rechaza
+            const excepto = x.previa ? id : undefined;
+            if (x.quantity > fisico[x.issueinventorynumber] - comprometido(x.issueinventorynumber, excepto) + 1e-4) {
               throw new Error('Lote no disponible');
             }
           }

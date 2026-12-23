@@ -13,7 +13,7 @@
  *   crearIF         { wmsId, toId }               nace en Picked
  *   empacarIF       { ifId, toId }                Picked -> Packed
  *   eliminarIF      { ifId, toId }                solo si no está enviada
- *   probarVenta     { clienteId, ubicacionId, articuloId, loteId, cantidad }
+ *   probarVenta     { clienteId, ubicacionId, articuloId, loteId, cantidad, campos? }
  *                   SOLO SANDBOX: intenta una SO con el lote y la borra
  *
  * lineas: [{ articuloId, lotes: [{ loteId, cantidad }] }], una por artículo.
@@ -116,22 +116,31 @@ define(['N/record', 'N/search', 'N/runtime', 'N/error'], (record, search, runtim
 
     // ---------- Escritura de lotes ----------
 
+    // Un lote que la TO ya aparta conserva su asignación: si se quita y se vuelve
+    // a agregar, NetSuite lo cuenta como no disponible y rechaza el cambio.
     const escribirLinea = (rec, i, linea) => {
-        const det = () => rec.getSublistSubrecord({ sublistId: 'item', fieldId: 'inventorydetail', line: i });
-        if (rec.hasSublistSubrecord({ sublistId: 'item', fieldId: 'inventorydetail', line: i })) {
-            const previo = det();
-            for (let j = previo.getLineCount({ sublistId: 'inventoryassignment' }) - 1; j >= 0; j--) {
-                previo.removeLine({ sublistId: 'inventoryassignment', line: j });
-            }
-        }
         rec.setSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i, value: linea.cantidad });
-        const nuevo = det();
-        linea.lotes.forEach((x, j) => {
-            const poner = (fieldId, value) =>
-                nuevo.setSublistValue({ sublistId: 'inventoryassignment', fieldId, line: j, value });
-            nuevo.insertLine({ sublistId: 'inventoryassignment', line: j });
-            poner('issueinventorynumber', x.loteId);
-            poner('quantity', x.cantidad);
+        const det = rec.getSublistSubrecord({ sublistId: 'item', fieldId: 'inventorydetail', line: i });
+        const sublistId = 'inventoryassignment';
+        const pendientes = new Map(linea.lotes.map(x => [x.loteId, x.cantidad]));
+
+        for (let j = det.getLineCount({ sublistId }) - 1; j >= 0; j--) {
+            const loteId = String(det.getSublistValue({ sublistId, fieldId: 'issueinventorynumber', line: j }));
+            if (!pendientes.has(loteId)) {
+                det.removeLine({ sublistId, line: j });
+                continue;
+            }
+            const cantidad = pendientes.get(loteId);
+            if (redondear(det.getSublistValue({ sublistId, fieldId: 'quantity', line: j })) !== cantidad) {
+                det.setSublistValue({ sublistId, fieldId: 'quantity', line: j, value: cantidad });
+            }
+            pendientes.delete(loteId);
+        }
+        pendientes.forEach((cantidad, loteId) => {
+            const j = det.getLineCount({ sublistId });
+            det.insertLine({ sublistId, line: j });
+            det.setSublistValue({ sublistId, fieldId: 'issueinventorynumber', line: j, value: loteId });
+            det.setSublistValue({ sublistId, fieldId: 'quantity', line: j, value: cantidad });
         });
     };
 
@@ -287,6 +296,8 @@ define(['N/record', 'N/search', 'N/runtime', 'N/error'], (record, search, runtim
         rec.setValue({ fieldId: 'location', value: d.ubicacionId });
         rec.setValue({ fieldId: 'orderstatus', value: 'B' });
         rec.setValue({ fieldId: 'memo', value: 'PRUEBA WMS TRANSFERENCIAS' });
+        // Campos obligatorios del formulario de SO de cada cuenta
+        Object.entries(d.campos || {}).forEach(([fieldId, value]) => rec.setValue({ fieldId, value }));
         const cantidad = redondear(d.cantidad);
         const i = agregarLinea(rec, {
             articuloId: d.articuloId, cantidad, lotes: [{ loteId: d.loteId, cantidad }]
