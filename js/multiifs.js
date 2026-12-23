@@ -222,7 +222,7 @@ function renderTableMulti() {
   const fila = (g) => `
     <tr data-if="${esc(g.ifTranid || '')}">
       <td class="td-idx">${g._idx + 1}</td>
-      <td class="td-sku">${esc(g.sku)}</td>
+      <td class="td-sku">${skuConNombre(g.sku)}</td>
       <td class="td-lote">${esc(g.lote)}</td>
       <td>${esc(g.ubicacion || '')}</td>
       <td class="td-time">${esc(g.hora || '')}</td>

@@ -647,6 +647,7 @@ WebUSB de Chrome/Edge en **Windows** solo expone dispositivos cuyo driver sea **
 | | `GET` | `/auth/netsuite/oauth/callback` | No | Público | Recepción de autorización OAuth 2.0 |
 | **NetSuite** | `GET` | `/netsuite/diagnostic` | No | Solo Dev | Prueba de conexión y dummy upload TBA |
 | | `GET` | `/netsuite/ifs` | JWT | Todos | Obtiene IFs pendientes filtradas por ubicación |
+| | `GET` | `/netsuite/articulos` | JWT | Todos | Nombre completo por SKU, solo para mostrarlo en el escáner (caché de 1 h) |
 | | `POST` | `/netsuite/submit` | JWT | Todos | Sube firmas al File Cabinet y cierra IF (`C`) |
 | **Firmas** | `POST` | `/firmas/upload` | JWT | Todos | Subida de firmas agrupadas (Legacy) |
 | | `POST` | `/firmas/upload/single` | JWT | Todos | Subida de firma individual a folder directo |

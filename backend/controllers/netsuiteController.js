@@ -6,6 +6,7 @@ const { esVisibleParaUbicacion } = require('../services/locationScope');
 const confrontaService = require('../services/confrontaService');
 const netsuiteSearchService = require('../services/netsuiteSearchService');
 const netsuiteFulfillmentService = require('../services/netsuiteFulfillmentService');
+const { getExistencias } = require('../services/existenciasService');
 const auditService = require('../services/auditService');
 const transferencias = require('../services/transferenciasService');
 const { compararSalida } = require('../services/transferenciasReglas');
@@ -197,6 +198,32 @@ const getIFsLineas = async (req, res) => {
   } catch (error) {
     console.error('getIFsLineas error:', error);
     res.status(500).json({ error: 'Error al obtener líneas de las IFs', details: error.message });
+  }
+};
+
+/**
+ * GET /netsuite/articulos
+ * { articulos: { SKU: nombre } }. Solo nombres, sin existencias: lo consulta
+ * cualquier rol del escáner. Si el nombre ya empieza con el SKU, no se repite.
+ */
+const HORA_MS = 60 * 60 * 1000;
+let nombresCache = { articulos: null, at: 0 };
+const getArticulos = async (req, res) => {
+  try {
+    if (!nombresCache.articulos || Date.now() - nombresCache.at > HORA_MS) {
+      const articulos = {};
+      for (const { sku, descripcion } of await getExistencias()) {
+        const clave = String(sku || '').trim().toUpperCase();
+        const nombre = String(descripcion || '').trim();
+        if (!clave || !nombre) continue;
+        articulos[clave] = nombre.toUpperCase().startsWith(`${clave} `) ? nombre.slice(clave.length).trim() : nombre;
+      }
+      nombresCache = { articulos, at: Date.now() };
+    }
+    res.json({ articulos: nombresCache.articulos });
+  } catch (error) {
+    console.error('getArticulos error:', error.message);
+    res.status(502).json({ error: 'No se pudieron consultar los nombres de artículos' });
   }
 };
 
@@ -845,6 +872,7 @@ const autorizarConfrontaPin = async (req, res) => {
 module.exports = {
   getIFs,
   getIFsLineas,
+  getArticulos,
   submitData,
   diagnosticTest,
   validarConfronta,

@@ -47,7 +47,9 @@ function updateLastScanPreview(state) {
         el.textContent = '⚠ ' + state.error;
         _setClass('lastScanText', 'last-scan-text error');
     } else if (state && state.ok) {
-        el.textContent = '✓ ' + state.ok.sku + ' · ' + state.ok.lote + ' · ' + state.ok.ubicacion;
+        // El nombre solo está en el escáner de salida (js/table.js)
+        var nombre = typeof nombreArticulo === 'function' ? nombreArticulo(state.ok.sku) : '';
+        el.textContent = '✓ ' + state.ok.sku + (nombre ? ' · ' + nombre : '') + ' · ' + state.ok.lote + ' · ' + state.ok.ubicacion;
         _setClass('lastScanText', 'last-scan-text success');
     } else {
         el.textContent = 'Acercá la pistola y dispará el QR de la placa';

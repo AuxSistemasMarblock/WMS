@@ -11,6 +11,7 @@ let selectedIF = null;
  */
 async function loadIFs() {
   if (!currentUser) return;
+  cargarNombresArticulos(); // en segundo plano: el escaneo no la espera
 
   try {
     showToast('Cargando Instrucciones de Fabricación...', 'info');
