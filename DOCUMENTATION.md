@@ -689,6 +689,9 @@ WebUSB de Chrome/Edge en **Windows** solo expone dispositivos cuyo driver sea **
 ### 6.3 Especificación Detallada de Contratos (Request / Response)
 
 #### `POST /auth/login`
+
+**Límite de intentos** (ventana de 15 min, en memoria del backend; solo cuentan los fallidos): 10 por cuenta dentro de cada IP y 50 por IP en total. Los pasos de 2FA tienen su propio límite de 10 por IP. Los rechazos del captcha (`captcha_rechazado`) y los bloqueos (`limite_de_intentos`) quedan en la bitácora como `login_fallido`.
+
 ```jsonc
 // Request
 {
