@@ -170,7 +170,7 @@ async function main() {
   const libre = async id => (await ns.llamar('consultarLotes', { ubicacionId: '1', loteIds: [id] })).lotes[0].disponible;
   const lote = (t, id, estado = 'apartado') => t.lineas.flatMap(l => l.lotes).find(x => x.lote_id === id && x.estado === estado);
   const solicitud = (m2, lotes, extra = {}) => ({
-    origen_id: '1', destino_id: '3', solicitado_por: 'Gerencia', lineas: [{ sku: 'SKU-A', m2, lotes }], ...extra
+    origen_id: '1', destino_id: '3', solicitado_por: 'Gerencia', lineas: [{ sku: 'SKU-A', m2, variacion_pct: 5, lotes }], ...extra
   });
   const revisar = (t, id, placas = 2) =>
     ok(AUX, 'POST', `/${t.id}/lotes/${lote(t, id).id}/revisar`, { lote_escaneado: `L${id}`, placas });
@@ -185,6 +185,8 @@ async function main() {
   await error(403, usuario(9, 'gerente'), 'GET', '/');
   await error(400, SC, 'POST', '/', solicitud(20, [], { destino_id: '1' }));
   await error(400, SC, 'POST', '/', solicitud(0));
+  await error(400, SC, 'POST', '/', solicitud(20, [], { lineas: [{ sku: 'SKU-A', m2: 20 }] })); // sin porcentaje
+  await error(409, SC, 'POST', '/', solicitud(35)); // hay 34 m² disponibles
   await error(400, SC, 'POST', '/', solicitud(20, [{ loteId: '20', m2: 1 }])); // lote de otro material
   await error(409, SC, 'POST', '/', solicitud(20, [{ loteId: '10', m2: 11 }])); // más de lo disponible
   process.env.TRANSFERENCIAS_ACTIVAS = 'false';

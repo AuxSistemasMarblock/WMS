@@ -804,6 +804,7 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
   - Firman siempre el Auxiliar y el Jefe, sin importar la cantidad de placas (sin cliente ni gerente).
   - La IF pasa a Shipped y la transferencia a `enviada` (evento `enviada`). Si NetSuite falla, `/netsuite/submit` responde con error. Repetir el envío no duplica nada.
   - Multi-IF no permite juntar ventas y transferencias. Las TOs que no creó el WMS conservan el flujo de ventas.
+- **Solo lo disponible**: Supply Chain elige artículos con m² disponibles en el origen (no el físico), con su meta y su porcentaje de variación, ambos obligatorios. La meta no puede pasar de lo disponible; sugerir lotes es opcional. El Jefe solo ve los lotes disponibles de los artículos solicitados.
 - **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
 - **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
 - **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.

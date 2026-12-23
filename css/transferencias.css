@@ -61,6 +61,16 @@
 .tr-acciones a.btn { text-decoration: none; }
 .btn.chico { padding: 8px 12px; font-size: 13px; }
 
+.tr-armar { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.tr-carrito { position: sticky; top: 84px; }
+.tr-carrito > .btn { width: 100%; justify-content: center; min-height: 48px; margin-top: 14px; }
+.tr-resumen { border-top: 1px solid var(--border); padding: 10px 0; }
+.tr-resumen ul { list-style: none; margin-top: 6px; }
+.tr-resumen li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 3px 0; }
+.tr-resumen .nombre { font-family: 'IBM Plex Mono', monospace; overflow-wrap: anywhere; }
+.tr-lote.puesto { background: var(--badge-info-bg); }
+.btn.tr-anadir { background: var(--accent2); color: #fff; border-color: var(--accent2); }
+
 .tr-acciones { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
 .tr-acciones .fin { margin-left: auto; }
 .tr-lector { margin-bottom: 14px; }
@@ -74,6 +84,8 @@
 
 @media (max-width: 760px) {
   .tr-main { padding: 12px 12px 32px; }
+  .tr-armar { grid-template-columns: minmax(0, 1fr); }
+  .tr-carrito { position: static; }
   .tr-item { grid-template-columns: minmax(0, 1fr); }
   .tr-derecha { flex-direction: row; flex-wrap: wrap; align-items: center; text-align: left; }
   .tr-pasos li:not(.actual) { font-size: 0; }

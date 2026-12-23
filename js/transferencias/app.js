@@ -309,25 +309,28 @@ function pintarNueva() {
     ${n.lineas.map(lineaNuevaHTML).join('')}
     <div class="tr-card">
       <div class="form-field">
-        <label for="nMaterial">Agregar material</label>
+        <label for="nMaterial">Agregar artículo</label>
         <input id="nMaterial" list="nMateriales" autocomplete="off" ${n.existencias.length ? 'placeholder="Escribe el SKU o la descripción"' : 'disabled placeholder="Primero elige el origen"'} />
         <datalist id="nMateriales">${materiales.map(([sku, d]) => `<option value="${esc(sku)}">${esc(d)}</option>`).join('')}</datalist>
-        <div class="form-hint">Solo aparecen materiales con existencias en el origen.</div>
+        <div class="form-hint">Solo aparecen artículos con m² disponibles en el origen (lo apartado o comprometido no cuenta).</div>
       </div>
     </div>
     <div class="tr-acciones"><button class="btn btn-primary" data-accion="crear" ${n.lineas.length ? '' : 'disabled'}>Crear solicitud</button></div>`;
 }
 
+const disponibleNueva = sku => suma(state.nueva.existencias.filter(x => x.sku === sku).map(x => x.disponible));
+
 function lineaNuevaHTML(l, i) {
   const lotes = state.nueva.existencias.filter(x => x.sku === l.sku);
+  const disponible = disponibleNueva(l.sku);
   return `<div class="tr-card">
     <div class="tr-linea-head">
-      <div><span class="tr-sku">${esc(l.sku)}</span><div class="tr-sub">${esc(lotes[0]?.descripcion)} · ${m2(suma(lotes.map(x => x.disponible)))} disponibles</div></div>
+      <div><span class="tr-sku">${esc(l.sku)}</span><div class="tr-sub">${esc(lotes[0]?.descripcion)} · ${m2(disponible)} disponibles</div></div>
       <button class="btn btn-ghost chico" data-accion="quitar-material" data-id="${i}">Quitar</button>
     </div>
     <div class="tr-campos" style="margin-top:12px">
-      <div class="form-field"><label for="nM2_${i}">m² solicitados <span class="req">*</span></label><input id="nM2_${i}" type="number" min="0" step="any" inputmode="decimal" data-linea="${i}" data-campo="m2" value="${esc(l.m2)}" /></div>
-      <div class="form-field"><label for="nVar_${i}">Variación permitida (± %)</label><input id="nVar_${i}" type="number" min="0" max="100" step="any" inputmode="decimal" data-linea="${i}" data-campo="variacion_pct" value="${esc(l.variacion_pct)}" /></div>
+      <div class="form-field"><label for="nM2_${i}">Meta en m² <span class="req">*</span></label><input id="nM2_${i}" type="number" min="0" max="${disponible}" step="any" inputmode="decimal" data-linea="${i}" data-campo="m2" value="${esc(l.m2)}" /></div>
+      <div class="form-field"><label for="nVar_${i}">Porcentaje de variación (±) <span class="req">*</span></label><input id="nVar_${i}" type="number" min="0" max="100" step="any" inputmode="decimal" data-linea="${i}" data-campo="variacion_pct" value="${esc(l.variacion_pct)}" /></div>
     </div>
     <details ${l.lotes.size ? 'open' : ''}>
       <summary class="tr-sub" style="cursor:pointer;padding:8px 0">Sugerir lotes (opcional) · ${lotes.length} disponibles</summary>
@@ -335,12 +338,12 @@ function lineaNuevaHTML(l, i) {
     </details></div>`;
 }
 
-/** Renglón con casilla y m² para elegir un lote (sugerencia o carrito). */
-function loteElegibleHTML(x, elegidos, atributo, marca = '') {
+/** Renglón con casilla y m² para sugerir un lote. */
+function loteElegibleHTML(x, elegidos, atributo) {
   const puesto = elegidos.has(x.loteId);
   return `<li class="tr-lote">
     <label><input type="checkbox" ${atributo} data-lote="${esc(x.loteId)}" ${puesto ? 'checked' : ''} />
-      <span><span class="nombre">${esc(x.lote)}</span> ${marca}<br><span class="tr-sub">${m2(x.disponible)} disponibles</span></span></label>
+      <span><span class="nombre">${esc(x.lote)}</span><br><span class="tr-sub">${m2(x.disponible)} disponibles</span></span></label>
     <input class="tr-num" type="number" min="0" step="any" inputmode="decimal" aria-label="m² de ${esc(x.lote)}" ${atributo} data-lote-m2="${esc(x.loteId)}"
       value="${esc(puesto ? elegidos.get(x.loteId) : x.disponible)}" ${puesto ? '' : 'disabled'} /></li>`;
 }
@@ -370,14 +373,18 @@ async function crear() {
   if (!n.origen_id || !n.destino_id || !n.solicitado_por.trim()) return showToast('Completa origen, destino y quién la pidió', 'error');
   if (n.origen_id === n.destino_id) return showToast('El origen y el destino deben ser distintos', 'error');
   const sinM2 = n.lineas.find(l => !(Number(l.m2) > 0));
-  if (sinM2) return showToast(`Escribe los m² de ${sinM2.sku}`, 'error');
+  if (sinM2) return showToast(`Escribe la meta en m² de ${sinM2.sku}`, 'error');
+  const sinPct = n.lineas.find(l => l.variacion_pct === '' || !(l.variacion_pct >= 0 && l.variacion_pct <= 100));
+  if (sinPct) return showToast(`Escribe el porcentaje de ${sinPct.sku}, de 0 a 100`, 'error');
+  const demas = n.lineas.find(l => Number(l.m2) > disponibleNueva(l.sku) + 1e-5);
+  if (demas) return showToast(`${demas.sku} solo tiene ${m2(disponibleNueva(demas.sku))} disponibles`, 'error');
   await ocupado('Creando solicitud…', async () => {
     try {
       const t = await api('/', {
         origen_id: n.origen_id, destino_id: n.destino_id, solicitado_por: n.solicitado_por, notas: n.notas,
         lineas: n.lineas.map(l => ({
           sku: l.sku, m2: Number(l.m2),
-          variacion_pct: l.variacion_pct === '' ? undefined : Number(l.variacion_pct),
+          variacion_pct: Number(l.variacion_pct),
           lotes: [...l.lotes].map(([loteId, v]) => ({ loteId, m2: Number(v) }))
         }))
       });
@@ -413,8 +420,8 @@ async function cargarDisponibles(mio = turno) {
     const { lotes } = await api(`/${t.id}/disponibles`);
     if (mio !== turno) return;
     state.disponibles = lotes;
-    // El carrito parte de lo que ya estaba apartado o sugerido y sigue disponible
-    lotesDe(t, 'apartado', 'sugerido').forEach(x => {
+    // El Jefe añade cada lote; solo un carrito que le devolvieron conserva lo que ya apartaba
+    lotesDe(t, 'apartado').forEach(x => {
       const real = lotes.find(l => l.loteId === x.lote_id);
       if (real) state.carrito.set(x.lote_id, Math.min(x.m2, real.disponible));
     });
@@ -428,6 +435,7 @@ async function cargarDisponibles(mio = turno) {
 function pintarDetalle() {
   const { t } = state;
   const libre = !t.operacion;
+  const lineas = t.lineas.map(l => lineaHTML(t, l)).join('');
   const revisando = libre && t.estado === 'en_revision' && esAlmacen();
   $('vista').innerHTML = `
     <div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>
@@ -435,9 +443,9 @@ function pintarDetalle() {
     ${libre ? accionesHTML(t) : ''}`;
   $('vistaExtra').innerHTML = `
     ${pendientesDe(t).map(c => cambioHTML(t, c)).join('')}
-    ${t.lineas.map(l => lineaHTML(t, l)).join('')}
-    ${libre && t.estado === 'solicitada' && esJefe() ? `<div class="tr-acciones">
-      <button class="btn btn-primary" data-accion="confirmar" ${state.carrito.size ? '' : 'disabled'}>Confirmar y apartar</button></div>` : ''}
+    ${libre && t.estado === 'solicitada' && esJefe() ? `<div class="tr-armar"><div>${lineas}</div>
+      <aside class="tr-card tr-carrito" aria-label="Carrito"><h2>Carrito</h2><div id="carritoResumen">${resumenCarritoHTML(t)}</div>
+        <button class="btn btn-primary" data-accion="confirmar" ${state.carrito.size ? '' : 'disabled'}>Confirmar y apartar</button></aside></div>` : lineas}
     ${historialHTML(t)}`;
   mostrarLector(revisando);
 }
@@ -583,9 +591,39 @@ function carritoHTML(l) {
   const perdidos = l.lotes.filter(x => sugeridos.has(x.lote_id) && !lotes.some(d => d.loteId === x.lote_id));
   return `${perdidos.length ? `<p class="tr-sub">Ya no está disponible el sugerido ${esc(perdidos.map(x => x.lote).join(', '))}.</p>` : ''}
     ${lotes.length ? `<ul class="tr-lotes lista">${lotes.map(x =>
-      loteElegibleHTML(x, state.carrito, 'data-carrito', sugeridos.has(x.loteId) ? '<span class="estado-pill">Sugerido</span>' : '')).join('')}</ul>`
+      loteCarritoHTML(x, sugeridos.has(x.loteId))).join('')}</ul>`
       : '<p class="tr-sub" style="margin-top:8px">No hay lotes disponibles de este material.</p>'}`;
 }
+
+/** Lote disponible: se añade completo y sus m² se pueden bajar ya en el carrito. */
+function loteCarritoHTML(x, sugerido) {
+  const puesto = state.carrito.has(x.loteId);
+  const nombre = esc(x.lote);
+  return `<li class="tr-lote${puesto ? ' puesto' : ''}" data-renglon="${esc(x.loteId)}">
+    <span><span class="nombre">${nombre}</span> ${sugerido ? '<span class="estado-pill">Sugerido</span>' : ''}<br><span class="tr-sub">${m2(x.disponible)} disponibles</span></span>
+    <span class="fin">${puesto ? `<input class="tr-num" type="number" min="0" max="${x.disponible}" step="any" inputmode="decimal" aria-label="m² de ${nombre}"
+        data-carrito data-lote-m2="${esc(x.loteId)}" value="${esc(state.carrito.get(x.loteId))}" />` : ''}
+      <button class="btn chico ${puesto ? 'btn-ghost' : 'tr-anadir'}" data-accion="alternar-lote" data-id="${esc(x.loteId)}"
+        aria-label="${puesto ? 'Quitar' : 'Añadir'} ${nombre}">${puesto ? 'Quitar' : 'Añadir'}</button></span></li>`;
+}
+
+function alternarLote(id) {
+  const x = state.disponibles.find(l => l.loteId === id);
+  if (!state.carrito.delete(id)) state.carrito.set(id, x.disponible);
+  const renglon = document.querySelector(`[data-renglon="${CSS.escape(id)}"]`);
+  const sugerido = lotesDe(state.t, 'sugerido', 'apartado').some(l => l.lote_id === id && l.es_sugerido);
+  renglon.outerHTML = loteCarritoHTML(x, sugerido);
+  document.querySelector(`[data-renglon="${CSS.escape(id)}"] button`).focus();
+  refrescarCarrito();
+}
+
+const resumenCarritoHTML = t => t.lineas.map(l => {
+  const puestos = disponiblesDe(l).filter(x => state.carrito.has(x.loteId));
+  return `<div class="tr-resumen"><div class="tr-linea-head"><span class="tr-sku">${esc(l.sku)}</span>
+      <span class="tr-m2">${m2(totalCarrito(l))} de ${m2(l.m2_solicitados)}</span></div>
+    ${puestos.length ? `<ul>${puestos.map(x => `<li><span class="nombre">${esc(x.lote)}</span><span class="tr-m2">${m2(state.carrito.get(x.loteId) || 0)}</span></li>`).join('')}</ul>`
+      : '<p class="tr-sub">Sin lotes añadidos.</p>'}</div>`;
+}).join('');
 
 /** Actualiza totales sin redibujar, para no perder el foco del campo. */
 function refrescarCarrito() {
@@ -595,10 +633,11 @@ function refrescarCarrito() {
     card.querySelector('.tr-m2').textContent = `${m2(total)} de ${m2(l.m2_solicitados)}`;
     card.querySelector('[data-avance]').innerHTML = avanceHTML(l, total);
   });
+  $('carritoResumen').innerHTML = resumenCarritoHTML(state.t);
   document.querySelector('[data-accion="confirmar"]').disabled = !state.carrito.size;
 }
 
-/** Casilla o m² de un lote elegible. `elegidos` es el carrito o las sugerencias. */
+/** Casilla o m² de un lote sugerido por Supply Chain. */
 function elegirLote(input, elegidos) {
   const campo = input.closest('.tr-lote').querySelector('.tr-num');
   const id = campo.dataset.loteM2;
@@ -613,11 +652,15 @@ function elegirLote(input, elegidos) {
 async function confirmar() {
   const lotes = [...state.carrito].map(([loteId, v]) => ({ loteId, m2: Number(v) }));
   if (lotes.some(x => !(x.m2 > 0))) return showToast('Hay un lote sin m²', 'error');
+  const demas = state.disponibles.find(x => Number(state.carrito.get(x.loteId)) > x.disponible + 1e-5);
+  if (demas) return showToast(`${demas.lote} solo tiene ${m2(demas.disponible)} disponibles`, 'error');
   const fuera = state.t.lineas.filter(l => Math.abs(totalCarrito(l) - l.m2_solicitados) > l.m2_solicitados * l.variacion_pct / 100 + 1e-5);
+  const omitidos = lotesDe(state.t, 'sugerido', 'apartado').filter(x => x.es_sugerido && !state.carrito.has(x.lote_id));
   const ok = await pedir({
     titulo: 'Confirmar carrito', boton: 'Confirmar y apartar',
     texto: (lotes.length === 1 ? 'Se apartará 1 lote en la TO.' : `Se apartarán ${lotes.length} lotes en la TO.`) +
-      (fuera.length ? ` ${fuera.map(l => l.sku).join(', ')} queda fuera de la variación: Supply Chain tendrá que autorizarlo.` : '')
+      (fuera.length ? ` ${fuera.map(l => l.sku).join(', ')} queda fuera de la variación: Supply Chain tendrá que autorizarlo.` : '') +
+      (omitidos.length ? ` No añadiste lo sugerido (${omitidos.map(x => x.lote).join(', ')}): también lo autoriza Supply Chain.` : '')
   });
   if (ok) await actuar('/confirmar', { lotes }, { texto: 'Apartando material…', netsuite: true, exito: 'Material apartado' });
 }
@@ -690,6 +733,7 @@ const ACCIONES = {
   recargar: () => navegar(),
   crear,
   'quitar-material': i => { state.nueva.lineas.splice(Number(i), 1); pintarNueva(); },
+  'alternar-lote': alternarLote,
   confirmar,
   reportar: id => reportar(Number(id)),
   reintentar: () => actuar('/reintentar', {}, { texto: 'Reintentando…', ...NS, exito: 'Operación terminada' }),
@@ -788,7 +832,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('vista').addEventListener('change', e => { if (e.target.id === 'nOrigen') cambiarOrigen(e.target.value); });
   $('vistaExtra').addEventListener('input', e => {
     if (e.target.dataset.carrito === undefined) return;
-    elegirLote(e.target, state.carrito);
+    state.carrito.set(e.target.dataset.loteM2, e.target.value);
     refrescarCarrito();
   });
 

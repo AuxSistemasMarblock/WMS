@@ -312,13 +312,17 @@ async function crear(usuario, d) {
 
   const pedidas = d.lineas.map(l => {
     const sku = textoRequerido(l.sku, 'sku');
-    const fila = filas.find(f => f.ubicacionId === origenId && f.sku === sku);
-    if (!fila) fallar(400, `${sku} no tiene existencias en ${origen}`);
-    const variacion = l.variacion_pct === undefined ? VARIACION_PCT : Number(l.variacion_pct);
+    const conDisponible = filas.filter(f => f.ubicacionId === origenId && f.sku === sku && f.disponible > EPS);
+    const [fila] = conDisponible;
+    if (!fila) fallar(400, `${sku} no tiene m² disponibles en ${origen}`);
+    const m2 = positivo(l.m2, `La meta de ${sku}`);
+    const disponible = redondear(conDisponible.reduce((s, f) => s + f.disponible, 0));
+    if (m2 > disponible + EPS) fallar(409, `${sku} solo tiene ${disponible} m² disponibles en ${origen}`, 'SIN_DISPONIBLE');
+    const variacion = Number(textoRequerido(l.variacion_pct, `El porcentaje de ${sku}`));
     if (!(variacion >= 0 && variacion <= 100)) fallar(400, `Variación inválida en ${sku}`);
     const sugeridos = (Array.isArray(l.lotes) ? l.lotes : [])
       .map(x => ({ loteId: textoRequerido(x.loteId, 'loteId'), m2: positivo(x.m2, 'm2 del lote') }));
-    return { sku, fila, variacion, sugeridos, m2: positivo(l.m2, `m2 de ${sku}`) };
+    return { sku, fila, variacion, sugeridos, m2 };
   });
 
   // La lista de existencias no trae el artículo: se obtiene de uno de sus lotes
