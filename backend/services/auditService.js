@@ -23,6 +23,12 @@ function ipDe(req) {
   return req?.ip || req?.socket?.remoteAddress || null;
 }
 
+/** Email con el que se intenta entrar, o null si no viene o no es texto. */
+function emailDe(req) {
+  const email = req?.body?.email;
+  return typeof email === 'string' && email.trim() ? email.trim().toLowerCase().slice(0, 254) : null;
+}
+
 function userAgentDe(req) {
   return req?.headers?.['user-agent'] || null;
 }
@@ -78,4 +84,4 @@ function registrarDesdeReq(req, ev) {
   });
 }
 
-module.exports = { TIPOS, registrar, registrarDesdeReq, ipDe, userAgentDe };
+module.exports = { TIPOS, registrar, registrarDesdeReq, ipDe, emailDe, userAgentDe };
