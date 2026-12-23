@@ -49,7 +49,7 @@ async function handleLogin(event) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password, turnstileToken })
-    });
+    }).finally(renovarTurnstile);
 
     if (!response.ok) {
       const error = await response.json();
@@ -279,6 +279,18 @@ function initTurnstile() {
   script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
   script.async = true;
   document.head.appendChild(script);
+}
+
+/**
+ * El token de Turnstile sirve una sola vez. Sin renovarlo, tras un intento
+ * fallido los siguientes se rechazan aunque la contraseña sea correcta.
+ */
+function renovarTurnstile() {
+  try {
+    window.turnstile?.reset();
+  } catch (e) {
+    console.warn('No se pudo renovar Turnstile:', e.message);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', restoreSession);
