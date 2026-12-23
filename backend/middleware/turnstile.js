@@ -9,6 +9,8 @@
  * Falla CERRADA: si siteverify no responde o rechaza, no se permite el login.
  */
 
+const auditService = require('../services/auditService');
+
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
 async function verificarTokenTurnstile(token, remoteIp) {
@@ -63,6 +65,12 @@ const requireTurnstile = async (req, res, next) => {
 
   const resultado = await verificarTokenTurnstile(token, remoteIp);
   if (!resultado.ok) {
+    auditService.registrarDesdeReq(req, {
+      emailIntento: auditService.emailDe(req),
+      tipoEvento: auditService.TIPOS.LOGIN_FALLIDO,
+      accion: 'login',
+      detalle: { motivo: 'captcha_rechazado', causa: resultado.motivo, errores: resultado.errores }
+    });
     return res.status(403).json({ error: 'Verificación de seguridad fallida', motivo: resultado.motivo });
   }
   next();
