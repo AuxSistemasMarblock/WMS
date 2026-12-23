@@ -164,8 +164,27 @@ function evaluarCantidad(cantidadM2, lote, placasEscaneadas) {
   };
 }
 
+/**
+ * Placas que hay en unos m², solo cuando el resultado es confiable: el lote trae
+ * medidas y la cantidad da placas enteras o con una media. Un nombre mal escrito
+ * ("3.00X179"), piezas en cm ("60X60") o una fracción rara devuelven null.
+ *
+ * @param {number|string} cantidadM2
+ * @param {string} lote
+ * @returns {{area: number, total: number} | null}
+ */
+function medirPlacas(cantidadM2, lote) {
+  const parsed = parseLote(lote);
+  if (!parsed) return null;
+  const teoricas = Number(cantidadM2) / parsed.area;
+  const total = Math.round(teoricas * 2) / 2;
+  if (!(total > 0) || Math.abs(teoricas - total) > 0.02) return null;
+  return { area: Math.round(parsed.area * 1e5) / 1e5, total };
+}
+
 module.exports = {
   parseLote,
+  medirPlacas,
   placasEsperadas,
   evaluarCantidad
 };

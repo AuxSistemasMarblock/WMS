@@ -851,6 +851,108 @@ function historialHTML(t) {
     }).join('')}</ul></details>`;
 }
 
+// =================== PLACAS Y M² ===================
+/*
+ * `medida` viene del servidor ({ area, total }) solo si el lote se puede convertir.
+ * Lo que se guarda son siempre los m²; las placas se deducen de ellos.
+ */
+const placasTexto = n => {
+  const enteras = Math.floor(n);
+  return `${enteras || ''}${n % 1 ? '½' : ''} ${n > 1 ? 'placas' : 'placa'}`;
+};
+const piezas = n => Math.ceil(n); // una media placa se escanea como una pieza
+
+/** Placas que son esos m², 0 si no hay m², o null si no dan placas completas. */
+function placasDe({ medida, tope }, valor) {
+  const n = Number(valor);
+  if (!(n > 0)) return 0;
+  if (Math.abs(n - tope) < 1e-5) return medida.total;
+  const placas = Math.round(n / medida.area * 2) / 2;
+  const posible = placas > 0 && placas <= medida.total && (placas % 1 === 0 || medida.total % 1 !== 0);
+  return posible && Math.abs(n / medida.area - placas) <= 0.02 ? placas : null;
+}
+
+/** El lote completo son exactamente sus m², para no dejar sobrantes por redondeo. */
+const m2De = ({ medida, tope }, placas) => (placas >= medida.total ? tope : redondear(placas * medida.area));
+
+/** m² con los que entra un lote: las placas que más se acercan a lo que falta, mínimo una. */
+function m2ParaMeta({ medida, tope }, falta) {
+  if (!medida) return falta > 0 ? Math.min(tope, redondear(falta)) : ''; // meta cubierta: que lo escriba
+  const media = medida.total % 1;
+  const opciones = Array.from({ length: Math.floor(medida.total) }, (_, i) => i + 1);
+  // La media solo entra sola si es lo único que hay, o para completar
+  if (media) opciones.push(...(opciones.length ? opciones.map(n => n + media) : [media]));
+  const lejos = n => Math.abs(n * medida.area - Math.max(0, falta));
+  return m2De({ medida, tope }, opciones.reduce((a, b) => (lejos(b) < lejos(a) - 1e-5 ? b : a)));
+}
+
+/** De dónde salen y dónde se guardan los m² de cada control: un lote del carrito o el cambio en revisión. */
+function cantidad(id) {
+  if (id !== 'cambio') {
+    const x = state.disponibles.find(l => l.loteId === id);
+    return { medida: x.medida, tope: x.disponible, lote: x.lote, m2: state.carrito.get(id), guardar: v => { state.carrito.set(id, v); refrescarCarrito(); } };
+  }
+  const r = state.rev;
+  const x = r.nuevo || loteRev();
+  return { medida: x.medida, tope: r.nuevo ? x.disponible : x.m2, lote: x.lote, m2: r.m2, guardar: v => { r.m2 = v; refrescarCambio(); } };
+}
+
+/** Placas con − y +, la media si el lote la trae, y sus m². Mover uno actualiza el otro. */
+function cantidadHTML(id, etiqueta = 'm²') {
+  const c = cantidad(id);
+  const enteras = c.medida ? Math.floor(c.medida.total) : 0;
+  return `<div class="tr-cantidad" data-cantidad="${esc(id)}">
+    ${c.medida ? `<div class="tr-placas">
+      ${enteras ? `<div class="tr-contador"><button data-accion="mover-placa" data-id="-1" aria-label="Quitar una placa de ${esc(c.lote)}">−</button>
+        <input data-placas type="number" min="0" max="${enteras}" step="1" inputmode="numeric" aria-label="Placas de ${esc(c.lote)}" />
+        <button data-accion="mover-placa" data-id="1" aria-label="Agregar una placa de ${esc(c.lote)}">+</button></div>` : ''}
+      ${c.medida.total % 1 ? '<label class="tr-media"><input data-media type="checkbox" /> Media placa</label>' : ''}
+      <span class="tr-sub">${state.rev?.tipo === 'ajustar' ? 'Apartado:' : 'Hay'} ${placasTexto(c.medida.total)}</span></div>` : '<div class="tr-sin-medida">No se pueden calcular las placas de este lote. Escribe los m².</div>'}
+    <label class="tr-m2-campo"><span>${etiqueta}</span><input class="tr-num" data-m2 type="number" min="0" max="${c.tope}" step="any" inputmode="decimal" aria-label="m² de ${esc(c.lote)}" value="${esc(c.m2)}" />
+      <span class="tr-sub">Máx ${m2(c.tope)}</span></label>
+    <div class="tr-inexacto" data-aviso aria-live="polite"></div></div>`;
+}
+
+/** Pone al día las placas y el aviso a partir de los m², sin tocar el campo donde se escribe. */
+function sincronizarCantidad(caja) {
+  const c = cantidad(caja.dataset.cantidad);
+  if (!c.medida) return;
+  const n = placasDe(c, c.m2);
+  const [campo, media] = [caja.querySelector('[data-placas]'), caja.querySelector('[data-media]')];
+  if (campo && campo !== document.activeElement) campo.value = n === null ? '' : Math.floor(n);
+  if (media) media.checked = Boolean(n % 1);
+  caja.querySelector('[data-aviso]').textContent = n === null ? inexacto(c) : '';
+}
+
+const inexacto = c => (Number(c.m2) > c.tope + 1e-5 ? `Solo hay ${m2(c.tope)}.`
+  : `${m2(c.m2)} no son placas completas: cada placa mide ${m2(c.medida.area)}.`);
+
+/** Cambió el campo de placas, la casilla de media o un botón: recalcula los m². */
+function moverPlacas(caja, paso = 0) {
+  const c = cantidad(caja.dataset.cantidad);
+  const campo = caja.querySelector('[data-placas]');
+  // Con m² inexactos el campo está vacío: se parte de las placas completas que caben
+  const antes = campo ? (campo.value === '' ? Math.floor(Number(c.m2) / c.medida.area) || 0 : Math.floor(Number(campo.value))) : 0;
+  const enteras = Math.min(Math.floor(c.medida.total), Math.max(0, antes + paso));
+  const placas = enteras + (caja.querySelector('[data-media]')?.checked ? 0.5 : 0);
+  const valor = placas ? m2De(c, placas) : '';
+  if (paso || Number(campo?.value) > enteras) campo.value = enteras;
+  caja.querySelector('[data-m2]').value = valor;
+  c.guardar(valor);
+  sincronizarCantidad(caja);
+}
+
+/** Atiende lo que se escribe en cualquiera de los controles; devuelve si era suyo. */
+function escribirCantidad(campo) {
+  const caja = campo.closest('[data-cantidad]');
+  if (!caja) return false;
+  if (campo.dataset.m2 !== undefined) {
+    cantidad(caja.dataset.cantidad).guardar(campo.value);
+    sincronizarCantidad(caja);
+  } else moverPlacas(caja);
+  return true;
+}
+
 // =================== CARRITO DEL JEFE ===================
 const disponiblesDe = l => (Array.isArray(state.disponibles) ? state.disponibles.filter(x => x.articuloId === l.articulo_id) : []);
 const totalCarrito = l => suma(disponiblesDe(l).filter(x => state.carrito.has(x.loteId)).map(x => state.carrito.get(x.loteId)));
@@ -916,13 +1018,13 @@ function pintarLotes() {
         <td class="descripcion-cell">${esc(nombreDe(x.l))}</td>
         <td class="lote-cell">${esc(x.lote)}${x.sugerido ? ' <span class="estado-pill">Sugerido</span>' : ''}</td>
         <td class="ubicacion-cell">${esc(t.origen_nombre)}</td>
-        <td class="num">${m2(x.disponible)}</td>
+        <td class="num">${x.medida ? `<b>${placasTexto(x.medida.total)}</b><br>` : ''}${m2(x.disponible)}</td>
         <td class="num"><button class="btn-agregar${puesto ? ' agregado' : ''}" data-accion="agregar-lote" data-id="${esc(x.loteId)}" ${puesto ? 'disabled' : ''}
           aria-label="${puesto ? 'Agregado' : 'Agregar'} ${esc(x.lote)}">${puesto ? '✓ Agregado' : '+ Agregar'}</button></td></tr>`;
     }).join('') : `<tr><td colspan="6"><div class="empty-state">${palabras.length ? 'Sin resultados. Ajusta la búsqueda.' : 'No hay lotes disponibles de lo solicitado.'}</div></td></tr>`);
 }
 
-/** Cada artículo con su meta y sus lotes; los m² de un lote se pueden bajar aquí. */
+/** Cada artículo con su meta y sus lotes; aquí se ajustan las placas o los m² de cada lote. */
 function pintarCarrito() {
   $('cartList').innerHTML = state.t.lineas.map(l => {
     const total = totalCarrito(l);
@@ -933,9 +1035,9 @@ function pintarCarrito() {
       ${disponiblesDe(l).filter(x => state.carrito.has(x.loteId)).map(x => `<div class="cart-item">
         <div class="cart-item-top"><div class="cart-item-lote">${esc(x.lote)}</div>
           <button class="cart-item-remove" data-accion="quitar-lote" data-id="${esc(x.loteId)}" title="Quitar" aria-label="Quitar ${esc(x.lote)}">✕</button></div>
-        <div class="cart-item-qty"><input class="tr-num" type="number" min="0" max="${x.disponible}" step="any" inputmode="decimal" aria-label="m² de ${esc(x.lote)}"
-          data-carrito data-lote-m2="${esc(x.loteId)}" value="${esc(state.carrito.get(x.loteId))}" /><span class="qty-max">Máx ${m2(x.disponible)}</span></div></div>`).join('')}</div>`;
+        ${cantidadHTML(x.loteId)}</div>`).join('')}</div>`;
   }).join('') + (state.carrito.size ? '' : '<div class="cart-empty">Agrega lotes desde los resultados</div>');
+  $('cartList').querySelectorAll('[data-cantidad]').forEach(sincronizarCantidad);
   refrescarCarrito();
 }
 
@@ -953,9 +1055,13 @@ function refrescarCarrito() {
   document.querySelector('[data-accion="vaciar-carrito"]').disabled = !state.carrito.size;
 }
 
-/** Agrega el lote completo, lo quita, o vacía el carrito si no se indica cuál. */
+/** Agrega el lote con lo que falta para la meta, lo quita, o vacía el carrito si no se indica cuál. */
 function cambiarCarrito(id, agregar) {
-  if (agregar) state.carrito.set(id, state.disponibles.find(x => x.loteId === id).disponible);
+  if (agregar) {
+    const x = state.disponibles.find(y => y.loteId === id);
+    const l = state.t.lineas.find(y => y.articulo_id === x.articuloId);
+    state.carrito.set(id, m2ParaMeta({ medida: x.medida, tope: x.disponible }, l.m2_solicitados - totalCarrito(l)));
+  }
   else if (id) state.carrito.delete(id);
   else state.carrito.clear();
   pintarLotes();
@@ -973,11 +1079,13 @@ async function confirmar() {
   if (demas) return showToast(`${demas.lote} solo tiene ${m2(demas.disponible)} disponibles`, 'error');
   const fuera = state.t.lineas.filter(l => Math.abs(totalCarrito(l) - l.m2_solicitados) > l.m2_solicitados * l.variacion_pct / 100 + 1e-5);
   const omitidos = lotesDe(state.t, 'sugerido', 'apartado').filter(x => x.es_sugerido && !state.carrito.has(x.lote_id));
+  const raros = lotes.map(x => cantidad(x.loteId)).filter(c => c.medida && placasDe(c, c.m2) === null);
   const ok = await pedir({
     titulo: 'Confirmar carrito', boton: 'Confirmar y apartar',
     texto: (lotes.length === 1 ? 'Se apartará 1 lote en la TO.' : `Se apartarán ${lotes.length} lotes en la TO.`) +
       (fuera.length ? ` ${fuera.map(articulo).join(', ')} queda fuera de la variación: Supply Chain tendrá que autorizarlo.` : '') +
-      (omitidos.length ? ` No añadiste lo sugerido (${omitidos.map(x => x.lote).join(', ')}): también lo autoriza Supply Chain.` : '')
+      (omitidos.length ? ` No añadiste lo sugerido (${omitidos.map(x => x.lote).join(', ')}): también lo autoriza Supply Chain.` : '') +
+      (raros.length ? ` Revisa ${raros.length === 1 ? 'este lote' : 'estos lotes'}: ${raros.map(c => `${c.lote}, ${inexacto(c)}`).join(' ')}` : '')
   });
   if (ok) await actuar('/confirmar', { lotes }, { texto: 'Apartando material…', netsuite: true, exito: 'Material apartado' });
 }
@@ -1009,7 +1117,7 @@ function mostrarLector(si) {
 const MOTIVOS = {
   sustituir: ['Está tapado', 'Está dañado', 'No lo encuentro'],
   agregar: ['Falta para completar la meta'],
-  ajustar: ['No coincide con el sistema', 'Hay placas dañadas'],
+  ajustar: ['Hay menos placas', 'Hay placas dañadas', 'No coincide con el sistema'],
   quitar: ['No lo encuentro', 'Está dañado', 'Está tapado']
 };
 const OTRO = 'Otro motivo';
@@ -1035,6 +1143,7 @@ function pintarRevision() {
     vistaAncha('cambio');
     $('vista').innerHTML = barra;
     $('vistaExtra').innerHTML = formCambioHTML();
+    $('vistaExtra').querySelectorAll('[data-cantidad]').forEach(sincronizarCantidad);
     refrescarCambio();
     return mostrarLector(false);
   }
@@ -1073,7 +1182,6 @@ function encabezadoRevisionHTML(t, lotes) {
       <div class="tr-segmentos" aria-hidden="true">${lotes.map((x, i) => `<i class="${i < listos ? 'hecho' : ''}"></i>`).join('')}</div></div></div>`;
 }
 
-const placasTexto = n => `${n} ${n === 1 ? 'placa' : 'placas'}`;
 const botonProblema = x => `<button class="btn btn-ghost" data-accion="problema" data-id="${x.id}" aria-label="Problema con ${esc(x.lote)}">Problema</button>`;
 
 function filaRevisionHTML(x) {
@@ -1081,7 +1189,7 @@ function filaRevisionHTML(x) {
   if (cambio) return filaCambioHTML(cambio, x);
   const { rev } = state;
   if (rev?.id === x.id && rev.modo === 'contar') {
-    return `<li class="tr-abierta" id="filaAbierta"><div><b class="tr-lote-nombre">${esc(x.lote)}</b><div>${m2(x.m2)}. ¿Cuántas placas hay?</div></div>
+    return `<li class="tr-abierta" id="filaAbierta"><div><b class="tr-lote-nombre">${esc(x.lote)}</b><div>${m2(x.m2)}. ${debenSer(x)}¿Cuántas hay?</div></div>
       ${contadorHTML(rev.placas)}
       <div class="tr-botones"><button class="btn btn-primary" data-accion="guardar-placas">Todo bien</button>${botonProblema(x)}</div></li>`;
   }
@@ -1094,9 +1202,15 @@ function filaRevisionHTML(x) {
       <button class="btn btn-ghost" data-accion="cerrar-paso">Cancelar</button></li>`;
   }
   return `<li class="${x.revisado_at ? 'lista' : ''}"><span class="tr-marca" aria-hidden="true">${x.revisado_at ? '✓' : ''}</span>
-    <div class="tr-lote-datos"><b class="tr-lote-nombre">${esc(x.lote)}</b><div class="tr-sub">${m2(x.m2)}</div></div>
+    <div class="tr-lote-datos"><b class="tr-lote-nombre">${esc(x.lote)}</b><div class="tr-sub">${x.medida ? `${placasTexto(x.medida.total)} · ` : ''}${m2(x.m2)}</div></div>
     ${x.revisado_at ? `<span class="caso-badge aprobado">${placasTexto(x.placas)}</span>` : ''}${botonProblema(x)}</li>`;
 }
+
+const debenSer = x => {
+  if (!x.medida) return '';
+  const n = piezas(x.medida.total);
+  return `${n === 1 ? 'Debe ser' : 'Deben ser'} <b>${n} ${n === 1 ? 'pieza' : 'piezas'}</b>${x.medida.total % 1 ? ` (${placasTexto(x.medida.total)})` : ''}. `;
+};
 
 /** Un cambio ya propuesto: los demás lotes se siguen revisando mientras se decide. */
 function filaCambioHTML(c, x) {
@@ -1130,7 +1244,17 @@ function placasRev() {
 async function guardarPlacas() {
   const x = loteRev();
   const placas = placasRev();
-  if (placas) await actuar(`/lotes/${x.id}/revisar`, { lote_escaneado: state.rev.escaneado, placas }, { exito: `${x.lote} revisado` });
+  if (!placas) return;
+  const deben = x.medida ? piezas(x.medida.total) : placas;
+  if (placas > deben) return showToast(`Solo ${deben === 1 ? 'está apartada 1 placa' : `están apartadas ${deben} placas`} de ${x.lote}. Lleva solo ${deben === 1 ? 'esa' : 'esas'}.`, 'error');
+  if (placas < deben) {
+    showToast(`Faltan ${deben - placas} de ${deben}. Propón la reducción o cancela para volver a contar.`, 'info');
+    return abrirPaso({
+      modo: 'cambio', tipo: 'ajustar', id: x.id, linea: x.linea.id, motivo: 'Hay menos placas', otro: '', placas,
+      m2: redondear(Math.min(placas, Math.floor(x.medida.total)) * x.medida.area)
+    }, '[data-accion="proponer"]');
+  }
+  await actuar(`/lotes/${x.id}/revisar`, { lote_escaneado: state.rev.escaneado, placas }, { exito: `${x.lote} revisado` });
 }
 
 // --- Cambio de lote ---
@@ -1145,7 +1269,7 @@ async function otrosLotes() {
 function elegirProblema(tipo) {
   const x = loteRev();
   if (tipo !== 'sustituir') {
-    return abrirPaso({ modo: 'cambio', tipo, id: x.id, linea: x.linea.id, m2: '', placas: '', motivo: '', otro: '' }, tipo === 'ajustar' ? '#rM2' : '[data-accion="motivo"]');
+    return abrirPaso({ modo: 'cambio', tipo, id: x.id, linea: x.linea.id, m2: '', placas: '', motivo: '', otro: '' }, tipo === 'ajustar' ? '[data-cantidad] input' : '[data-accion="motivo"]');
   }
   const rev = { modo: 'escanear', id: x.id, disp: null };
   abrirPaso(rev);
@@ -1169,11 +1293,11 @@ function formCambioHTML() {
   const r = state.rev;
   const l = state.t.lineas.find(x => x.id === r.linea);
   const x = loteRev();
-  const caja = (titulo, lote, n, clase = '') => `<div class="tr-caja ${clase}"><span class="tr-sub">${titulo}</span><b class="tr-lote-nombre">${esc(lote)}</b><span>${m2(n)}</span></div>`;
+  const caja = (titulo, lote, n, nuevo) => `<div class="tr-caja${nuevo ? ' nuevo' : ''}"><span class="tr-sub">${titulo}</span><b class="tr-lote-nombre">${esc(lote)}</b><span>${m2(n)}${nuevo ? ' disponibles' : ''}</span></div>`;
   const ficha = (accion, id, texto, puesto) => `<button class="tr-ficha" data-accion="${accion}" data-id="${esc(id)}" aria-pressed="${puesto}">${esc(texto)}</button>`;
   const cajas = {
-    sustituir: () => `${caja('Se queda', x.lote, x.m2)}<span aria-hidden="true">→</span>${caja('Se envía', r.nuevo.lote, r.nuevo.disponible, 'nuevo')}`,
-    agregar: () => caja('Se agrega', r.nuevo.lote, r.nuevo.disponible, 'nuevo'),
+    sustituir: () => `${caja('Se queda', x.lote, x.m2)}<span aria-hidden="true">→</span>${caja('Se envía', r.nuevo.lote, r.nuevo.disponible, true)}`,
+    agregar: () => caja('Se agrega', r.nuevo.lote, r.nuevo.disponible, true),
     ajustar: () => caja('Dice el sistema', x.lote, x.m2),
     quitar: () => caja('Se queda', x.lote, x.m2)
   }[r.tipo];
@@ -1184,9 +1308,8 @@ function formCambioHTML() {
       .map(y => ficha('en-lugar', y.id, `${y.lote}, ${m2(y.m2)}`, y.id === r.id)).join('')}${ficha('en-lugar', '', 'De ninguno: agregarlo', r.tipo === 'agregar')}</div></div>` : ''}
     ${cajas ? `<div class="tr-cajas">${cajas()}</div>` : ''}
     ${!r.tipo ? '' : `
-      ${r.tipo === 'quitar' ? '' : `<div class="form-field"><label for="rM2">${r.tipo === 'ajustar' ? `m² que hay (menos de ${m2(x.m2)})` : 'm² que te llevas'}</label>
-        <input id="rM2" type="number" min="0" step="any" inputmode="decimal" value="${esc(r.m2)}" /></div>
-      <div><b>¿Cuántas placas hay?</b>${contadorHTML(r.placas)}</div>`}
+      ${r.tipo === 'quitar' ? '' : `<div><b>${r.tipo === 'ajustar' ? '¿Cuánto hay?' : '¿Cuánto te llevas?'}</b>${cantidadHTML('cambio')}</div>
+      ${cantidad('cambio').medida ? '' : `<div><b>¿Cuántas placas hay?</b>${contadorHTML(r.placas)}</div>`}`}
       <div><b>¿Por qué?</b><div class="tr-fichas">${[...MOTIVOS[r.tipo], OTRO].map(m => ficha('motivo', m, m, m === r.motivo)).join('')}</div>
         ${r.motivo === OTRO ? `<textarea id="rOtro" rows="2" aria-label="Escribe el motivo">${esc(r.otro)}</textarea>` : ''}</div>
       <div id="rQuedaria"></div>`}
@@ -1212,7 +1335,8 @@ function refrescarCambio() {
 function enLugarDe(id) {
   const r = state.rev;
   Object.assign(r, { id: id ? Number(id) : null, tipo: id ? 'sustituir' : 'agregar', motivo: '' });
-  r.m2 = Math.min(r.nuevo.disponible, loteRev()?.m2 ?? r.nuevo.disponible);
+  const l = state.t.lineas.find(x => x.id === r.linea);
+  r.m2 = m2ParaMeta({ medida: r.nuevo.medida, tope: r.nuevo.disponible }, loteRev()?.m2 ?? l.m2_solicitados - l.m2_apartados);
   conFoco(pintarRevision);
 }
 
@@ -1226,7 +1350,9 @@ async function proponer() {
     if (!(cuerpo.m2 > 0)) return showToast('Escribe los m²', 'error');
     if (r.tipo === 'ajustar' && cuerpo.m2 >= x.m2) return showToast(`Deben ser menos de ${m2(x.m2)}`, 'error');
     if (r.nuevo && cuerpo.m2 > r.nuevo.disponible + 1e-5) return showToast(`${r.nuevo.lote} solo tiene ${m2(r.nuevo.disponible)} disponibles`, 'error');
-    cuerpo.placas = placasRev();
+    // Con medidas, las piezas salen de los m²; sin ellas se cuentan
+    const { medida } = cantidad('cambio');
+    cuerpo.placas = medida ? piezas(placasDe(cantidad('cambio'), cuerpo.m2) || cuerpo.m2 / medida.area) : placasRev();
     if (!cuerpo.placas) return;
   }
   if (!cuerpo.motivo) return showToast('Elige por qué', 'error');
@@ -1264,7 +1390,7 @@ window.addRecord = async function (qr) {
   if (!nuevo) return showToast(`${qr.lote} no tiene m² disponibles en ${t.origen_nombre}`, 'error');
   abrirPaso({
     modo: 'cambio', tipo: original ? 'sustituir' : null, libre: !original, id: original?.id || null, linea: linea.id, nuevo, escaneado: qr.lote,
-    m2: original ? Math.min(nuevo.disponible, original.m2) : '', placas: '', motivo: '', otro: ''
+    m2: original ? m2ParaMeta({ medida: nuevo.medida, tope: nuevo.disponible }, original.m2) : '', placas: '', motivo: '', otro: ''
   });
   window.scrollTo(0, 0);
 };
@@ -1294,6 +1420,7 @@ const ACCIONES = {
   'cerrar-paso': () => abrirPaso(null),
   placas: n => sumarPlaca(Number(n)),
   'guardar-placas': guardarPlacas,
+  'mover-placa': (n, boton) => moverPlacas(boton.closest('[data-cantidad]'), Number(n)),
   'en-lugar': enLugarDe,
   motivo: m => { state.rev.motivo = m; conFoco(pintarRevision); if (m === OTRO) $('rOtro').focus(); },
   proponer,
@@ -1377,7 +1504,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-accion]');
-    if (b && !b.disabled) ACCIONES[b.dataset.accion](b.dataset.id);
+    if (b && !b.disabled) ACCIONES[b.dataset.accion](b.dataset.id, b);
     if (e.target.closest('[data-dialogo="cerrar"]')) cerrarDialogo();
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarDialogo(); });
@@ -1407,11 +1534,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.id === 'buscarLote') { state.filtro.texto = e.target.value; pintarLotes(); }
     if (e.target.id === 'rPlacas') state.rev.placas = e.target.value;
     if (e.target.id === 'rOtro') state.rev.otro = e.target.value;
-    if (e.target.id === 'rM2') { state.rev.m2 = e.target.value; refrescarCambio(); }
     if (e.target.id === 'filtroArticulo') { state.filtro.linea = e.target.value; pintarLotes(); }
-    if (e.target.dataset.carrito === undefined) return;
-    state.carrito.set(e.target.dataset.loteM2, e.target.value);
-    refrescarCarrito();
+    escribirCantidad(e.target);
   });
 
   window.addEventListener('hashchange', navegar);

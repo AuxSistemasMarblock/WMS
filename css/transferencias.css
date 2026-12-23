@@ -254,6 +254,19 @@ button.tr-folio { border: 0; background: none; font-size: 14px; padding: 8px 0; 
 .tr-contador input { width: 84px; height: 54px; border: 1px solid var(--gray-5); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 24px; font-weight: 700; text-align: center; appearance: textfield; }
 .tr-contador input::-webkit-inner-spin-button { display: none; }
 
+.tr-cantidad { display: grid; gap: 8px; }
+.tr-placas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tr-media { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.tr-media input { width: 22px; height: 22px; accent-color: var(--accent2); }
+.tr-m2-campo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; }
+.tr-inexacto:empty { display: none; }
+.tr-inexacto, .tr-sin-medida { padding: 8px 10px; border-radius: 8px; background: var(--badge-warn-bg); color: var(--badge-warn-text); font-size: 13px; }
+.cart-item .tr-contador { gap: 6px; }
+.cart-item .tr-contador button, .cart-item .tr-contador input { width: 44px; height: 44px; font-size: 20px; }
+.cart-item .tr-contador input { width: 60px; }
+.tr-form-cambio .tr-cantidad { margin-top: 8px; }
+.tr-form-cambio .tr-cantidad .tr-contador { margin-top: 0; }
+
 .tr-form-cambio { display: flex; flex-direction: column; gap: 18px; }
 .tr-form-cambio h2 { font-size: 20px; margin: 0; }
 .tr-form-cambio .form-field { margin: 0; }

@@ -225,6 +225,15 @@ async function main() {
   assert.ok(t.estado === 'en_revision' && !t.if_id && !ns.docs.has(ifAnterior));
   assert.ok(!lote(t, '10').revisado_at && lote(t, '11').revisado_at);
 
+  // Placas: solo cuando las medidas y los m² cuadran
+  const { medirPlacas } = require('../services/loteParser');
+  assert.deepStrictEqual(medirPlacas(12.88, 'NA058-3.22X2.00'), { area: 6.44, total: 2 });
+  assert.deepStrictEqual(medirPlacas('3.1296', 'NA081-3.26X1.92'), { area: 6.2592, total: 0.5 });
+  for (const [m2, nombre] of [[100, 'MRL001'], [5.37, 'BG067-3.00X179'], [22.68, 'MX059 60X60'], [10.24, 'CA097-3.20X1.80'], [0, 'A-1X1']]) {
+    assert.strictEqual(medirPlacas(m2, nombre), null, nombre);
+  }
+  assert.ok('medida' in lote(t, '10') && 'medida' in (await ok(JEFE, 'GET', `/${t.id}/disponibles`)).lotes[0]);
+
   // Con otro lote sin revisar, el almacén conserva la transferencia entre sus pendientes
   const { pendienteDe } = require('../services/transferenciasReglas');
   const conFaltante = { ...t, cambios: [{ estado: 'pendiente', tipo: 'quitar', original_id: lote(t, '10').id, linea_id: t.lineas[0].id }],

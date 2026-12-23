@@ -13,6 +13,7 @@
 const supabase = require('../config/supabase');
 const netsuite = require('./netsuiteTransferService');
 const reglas = require('./transferenciasReglas');
+const { medirPlacas } = require('./loteParser');
 const { getExistencias } = require('./existenciasService');
 const { obtenerNombreUbicacion } = require('./casosService');
 const { esVisibleParaUbicacion } = require('./locationScope');
@@ -120,7 +121,8 @@ function vista(t) {
   return {
     ...resto,
     lineas: t.lineas.map(l => ({
-      ...l, m2_apartados: reglas.m2Apartados(l), fuera_de_variacion: reglas.fueraDeVariacion(l)
+      ...l, m2_apartados: reglas.m2Apartados(l), fuera_de_variacion: reglas.fueraDeVariacion(l),
+      lotes: l.lotes.map(x => ({ ...x, medida: medirPlacas(x.m2, x.lote) }))
     })),
     cambios: t.cambios.map(c => (c.estado === 'pendiente' ? { ...c, decide: reglas.quienDecide(t, c) } : c)),
     motivos_autorizacion: t.estado === 'por_autorizar' ? reglas.motivosAutorizacion(t) : [],
@@ -243,7 +245,8 @@ async function lotesDisponibles(t, articulos = t.lineas.map(l => l.articulo_id))
   const propios = new Map((t.to_id ? lotesEn(t, 'apartado', 'propuesto') : []).map(x => [x.lote_id, Number(x.m2)]));
   return lotes
     .map(x => ({ ...x, disponible: redondear(x.disponible + (propios.get(x.loteId) || 0)) }))
-    .filter(x => x.disponible > EPS);
+    .filter(x => x.disponible > EPS)
+    .map(x => ({ ...x, medida: medirPlacas(x.disponible, x.lote) }));
 }
 
 // ============================================================
