@@ -930,6 +930,13 @@ Authorization: OAuth realm="9080139_SB1",
   1. **Upload de Firma**: Recibe `{ filename, contents (Base64), folder_id }`, crea el archivo mediante `N/file.create` (`file.Type.PNGIMAGE`) y lo persiste en el File Cabinet retornando `fileId`.
   2. **Cierre de IF**: Recibe `{ action: "updateIFStatus", internalId }`, carga el registro `N/record.load` (`record.Type.ITEM_FULFILLMENT`), actualiza `shipstatus = 'C'` y guarda el cambio.
 
+### 8.4.1 RESTlet de Transferencias (`wms_transferencias_restlet.js`)
+
+- **Estado**: pendiente de validar en sandbox. El backend todavía no lo usa.
+- **Operaciones**: consultar lotes; crear, actualizar y cancelar TOs; crear, empacar y eliminar sus IFs. El contrato está en la cabecera del archivo.
+- **Validación en sandbox**: `node scripts/probar-transferencias-sandbox.js --origen <id> --destino <id> --articulo <id> --cliente <id>` desde `backend/`. Crea registros de prueba y se niega a correr en producción.
+- **Prueba local sin NetSuite**: `node scripts/test-transferencias-restlet.js`.
+
 ### 8.5 UserEvent Script `wms_link_firmas.js` — Vinculación Automática
 
 - **Archivo en Repo**: [`wms_link_firmas.js`](file:///home/mrchilaquiles/Documents/Chamba/WMS/wms_link_firmas.js)
@@ -1072,6 +1079,8 @@ window.APP_CONFIG = {
 | `NETSUITE_TOKEN_ID` | **Sí** | `30f96ce0...` | Token ID generado para el usuario/rol `WMS` |
 | `NETSUITE_TOKEN_SECRET` | **Sí** | `44be223e...` | Token Secret generado para el usuario/rol `WMS` |
 | `NETSUITE_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2976&deploy=1` | URL completa del RESTlet de subida y cambio de estado |
+| `NETSUITE_TRANSFER_RESTLET_SCRIPT_ID` | No | `3000` | Script ID del RESTlet de transferencias (§8.4.1) |
+| `NETSUITE_TRANSFER_RESTLET_DEPLOY_ID` | No | `1` | Deployment del RESTlet de transferencias |
 | `NETSUITE_SEARCH_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2217&deploy=1` | URL completa del RESTlet ejecutor de Saved Searches |
 | `NETSUITE_SEARCH_ID` | No | `customsearch3672` | Búsqueda guardada de IFs pendientes a escanear |
 | `NETSUITE_SEARCH_IFS_ENVIADAS_ID` | No | `customsearch3679` | Búsqueda guardada de IFs enviadas para la confronta |
