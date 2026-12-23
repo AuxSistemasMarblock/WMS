@@ -11,8 +11,8 @@ const path = require('path');
 const vm = require('vm');
 const { correr } = require('./probar-transferencias-sandbox');
 
-function simularNetSuite({ aparta = true, sandbox = true } = {}) {
-  const fisico = { 10: 20.5, 11: 12.25 };
+// fisico: m² por lote · articulos: artículo de cada lote (por defecto, el 7)
+function simularNetSuite({ aparta = true, sandbox = true, fisico = { 10: 20.5, 11: 12.25 }, articulos = {} } = {}) {
   const docs = new Map();
   let siguiente = 100;
 
@@ -74,7 +74,9 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
       create: ({ type }) => abrir(type),
       load: ({ type, id }) => {
         const d = docs.get(String(id));
-        if (!d || d.tipo !== type) throw new Error('El registro no existe');
+        if (!d || d.tipo !== type) {
+          throw Object.assign(new Error('El registro no existe'), { name: 'RCRD_DSNT_EXIST' });
+        }
         return abrir(type, d, d.id);
       },
       transform: ({ fromId, toType }) =>
@@ -87,10 +89,12 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
           getRange: () => {
             const filtro = campo => filters.find(f => Array.isArray(f) && f[0] === campo)?.[2];
             if (type === 'inventorynumber') {
-              const ids = (filtro('internalid') || Object.keys(fisico)).map(String);
+              const item = filtro('item') && [].concat(filtro('item')).map(String);
+              const ids = (filtro('internalid') || Object.keys(fisico)).map(String)
+                .filter(id => !item || item.includes(articulos[id] || '7'));
               return ids.map(id => {
                 const v = {
-                  inventorynumber: `L${id}`, item: '7', location: '5', quantityonhand: fisico[id],
+                  inventorynumber: `L${id}`, item: articulos[id] || '7', location: '5', quantityonhand: fisico[id],
                   quantityavailable: aparta ? fisico[id] - comprometido(id) : fisico[id]
                 };
                 return { id, getValue: ({ name }) => v[name] };
@@ -131,7 +135,7 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
   };
 }
 
-(async () => {
+async function main() {
   const args = { origen: '5', destino: '1', articulo: '7', cliente: '9' };
   const callar = () => {};
   const rechaza = (p, code) => assert.rejects(p, e => e.code === code);
@@ -171,4 +175,10 @@ function simularNetSuite({ aparta = true, sandbox = true } = {}) {
   await rechaza(simularNetSuite({ sandbox: false }).llamar('probarVenta', {}), 'WMS_SOLO_SANDBOX');
 
   console.log('\n✓ Pruebas locales de transferencias correctas');
-})().catch(e => { console.error('✗', e); process.exitCode = 1; });
+}
+
+if (require.main === module) {
+  main().catch(e => { console.error('✗', e); process.exitCode = 1; });
+}
+
+module.exports = { simularNetSuite };

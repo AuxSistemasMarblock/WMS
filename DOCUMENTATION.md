@@ -42,7 +42,8 @@
    - 6.1 Catálogo de Endpoints
    - 6.2 Middlewares de Seguridad y Control de Acceso
    - 6.3 Especificación Detallada de Contratos (Request / Response)
-   - 6.4 Alta de Usuarios con Token de Administrador
+   - 6.4 Transferencias entre almacenes (`/api/transferencias`)
+   - 6.5 Alta de Usuarios con Token de Administrador
 7. [Arquitectura de Servicios del Backend (`backend/services/`)](#7-arquitectura-de-servicios-del-backend)
    - 7.1 `confrontaService.js`
    - 7.2 `googleSheetsService.js`
@@ -176,6 +177,7 @@ La autenticación se realiza mediante tokens JWT firmados (`HS256`, 24h de expir
 | `jefe_almacen` | `index.html` | ✅ Lectura / Despacho | ✅ Consulta / Impresión | ❌ Sin acceso | ✅ Justifica errores de su ubicación | ❌ Sin acceso |
 | `gerente` | `dashboard.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Auditoría Global (Todas las sucursales) | ✅ Aprueba / Rechaza casos (Líder de Almacén) | ❌ Sin acceso |
 | `admin` | `dashboard.html` | ✅ Control Total | ✅ Control Total | ✅ Auditoría Global (Todas las sucursales) | ✅ Control Total | ✅ Exclusivo Admin |
+| `supply_chain` | Pendiente (pantalla de transferencias) | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 | `cliente` | `index.html` | ✅ Solo Firma | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 
 > **Rol efectivo en el Gestor de Casos**: el `jefe_almacen` crea y da seguimiento a los casos de las discrepancias de **su** ubicación (respetando las ubicaciones compartidas); el `gerente` opera como **Líder de Almacén** y es el único rol junto con `admin` facultado para **aprobar o rechazar** los casos, adicionalmente a su acceso global al Dashboard.
@@ -775,7 +777,34 @@ WebUSB de Chrome/Edge en **Windows** solo expone dispositivos cuyo driver sea **
 }
 ```
 
-### 6.4 Alta de Usuarios con Token de Administrador
+### 6.4 Transferencias entre almacenes (`/api/transferencias`)
+
+Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y funciones). Aux y Jefe solo ven las transferencias cuyo **origen** es de su sucursal; Supply Chain y admin ven todas. Admin puede ejecutar cualquier acción.
+
+| Método y ruta | Roles | Desde → hacia | Efecto en NetSuite |
+|---|---|---|---|
+| `GET /catalogos`, `GET /`, `GET /:id`, `GET /:id/disponibles` | Aux, Jefe, Supply Chain | | `disponibles` consulta sin caché |
+| `GET /existencias?origenId=` | Supply Chain | | |
+| `POST /` | Supply Chain | → `solicitada` | |
+| `POST /:id/confirmar` | Jefe | `solicitada` → `en_revision` o `por_autorizar` | Crea o ajusta la TO y aparta los lotes |
+| `POST /:id/autorizar` | Supply Chain | `por_autorizar` → `en_revision` o `solicitada` | |
+| `POST /:id/lotes/:loteId/revisar` | Aux, Jefe | `en_revision` | |
+| `POST /:id/cambios` | Aux, Jefe | `en_revision` | Aparta también el lote propuesto |
+| `POST /:id/cambios/:cambioId/decidir` | Jefe, Supply Chain | `en_revision` | Deja en la TO solo el lote elegido |
+| `POST /:id/cerrar-revision` | Aux, Jefe | `en_revision` → `preparada`, o `por_aprobar` si hubo cambios | Crea la IF en Picked |
+| `POST /:id/aprobar` | Supply Chain | `por_aprobar` → `preparada` o `en_revision` | Crea la IF en Picked |
+| `POST /:id/en-riel` | Aux, Jefe | `preparada` → `en_riel` | IF a Packed |
+| `POST /:id/incidencia` | Aux, Jefe, Supply Chain | `preparada`, `en_riel` → `en_revision` | Elimina la IF |
+| `POST /:id/cancelar` | Supply Chain | cualquiera abierta → `cancelada` | Elimina la IF y cierra la TO |
+| `POST /:id/reintentar` | Aux, Jefe, Supply Chain | | Repite la operación que quedó a medias |
+
+- **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
+- **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
+- **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.
+- **Auditoría**: cada acción guarda su evento en `transferencia_eventos` dentro de la misma transacción.
+- **Prueba local**: `node scripts/test-transferencias.js` desde `backend/` (requiere Docker; no usa Supabase ni NetSuite reales).
+
+### 6.5 Alta de Usuarios con Token de Administrador
 
 > **⚠️ Deprecado (WMS 2.0 · R2)**: el flujo manual con `curl` fue reemplazado por la sección **Usuarios** de la interfaz (solo rol admin), que ofrece alta, edición de nombre/rol/ubicación/estado y reset de contraseña. Los endpoints equivalen a `GET/POST /api/usuarios`, `PATCH /api/usuarios/:id` y `POST /api/usuarios/:id/password` (todos con `requireAdmin`). El registro vía `POST /auth/register` sigue funcionando como API, pero ya no es el camino operativo.
 
@@ -932,7 +961,7 @@ Authorization: OAuth realm="9080139_SB1",
 
 ### 8.4.1 RESTlet de Transferencias (`wms_transferencias_restlet.js`)
 
-- **Estado**: pendiente de validar en sandbox. El backend todavía no lo usa.
+- **Estado**: flujo completo validado en sandbox. Lo usa `/api/transferencias` (§6.4) por medio de `netsuiteTransferService.js`.
 - **Operaciones**: consultar lotes; crear, actualizar y cancelar TOs; crear, empacar y eliminar sus IFs. El contrato está en la cabecera del archivo.
 - **Validación en sandbox**: `node scripts/probar-transferencias-sandbox.js --origen <id> --destino <id> --articulo <id> --cliente <id>` desde `backend/`. Crea registros de prueba y se niega a correr en producción.
 - **Prueba local sin NetSuite**: `node scripts/test-transferencias-restlet.js`.
@@ -1081,6 +1110,9 @@ window.APP_CONFIG = {
 | `NETSUITE_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2976&deploy=1` | URL completa del RESTlet de subida y cambio de estado |
 | `NETSUITE_TRANSFER_RESTLET_SCRIPT_ID` | No | `3000` | Script ID del RESTlet de transferencias (§8.4.1) |
 | `NETSUITE_TRANSFER_RESTLET_DEPLOY_ID` | No | `1` | Deployment del RESTlet de transferencias |
+| `TRANSFERENCIAS_ACTIVAS` | No | `true` | Permite crear transferencias. Sin `true` no se crean nuevas, pero las abiertas se pueden terminar o cancelar |
+| `TRANSFERENCIAS_VARIACION_PCT` | No | `5` | Variación por material que se propone al capturar (± %) |
+| `TRANSFERENCIAS_ALERTA_HORAS` | No | `48` | Horas sin avance para marcar la alerta |
 | `NETSUITE_SEARCH_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2217&deploy=1` | URL completa del RESTlet ejecutor de Saved Searches |
 | `NETSUITE_SEARCH_ID` | No | `customsearch3672` | Búsqueda guardada de IFs pendientes a escanear |
 | `NETSUITE_SEARCH_IFS_ENVIADAS_ID` | No | `customsearch3679` | Búsqueda guardada de IFs enviadas para la confronta |
