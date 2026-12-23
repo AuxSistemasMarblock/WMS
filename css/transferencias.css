@@ -75,15 +75,24 @@
 .tr-articulos .sku { font-family: 'IBM Plex Mono', monospace; font-weight: 600; overflow-wrap: anywhere; }
 .tr-articulos .nombre-articulo { font-weight: 600; }
 
-.tr-armar { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
-.tr-carrito { position: sticky; top: 84px; }
-.tr-carrito > .btn { width: 100%; justify-content: center; min-height: 48px; margin-top: 14px; }
-.tr-resumen { border-top: 1px solid var(--border); padding: 10px 0; }
-.tr-resumen ul { list-style: none; margin-top: 6px; }
-.tr-resumen li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 3px 0; }
-.tr-resumen .nombre { font-family: 'IBM Plex Mono', monospace; overflow-wrap: anywhere; }
-.tr-lote.puesto { background: var(--badge-info-bg); }
-.btn.tr-anadir { background: var(--accent2); color: #fff; border-color: var(--accent2); }
+/* Carrito del Jefe: usa la distribución y los estilos de etiquetas.css */
+#mainApp { height: auto; }
+#dialogo .modal-head { padding: 0 0 12px; background: none; }
+.tr-main.tr-ancho { max-width: 1600px; }
+.tr-main:not(.tr-ancho) .tr-metas { display: none; }
+/* Deja el total y "Confirmar" a la vista sin desplazar la página */
+.tr-ancho .etiquetas-layout { height: calc(100vh - 306px); min-height: 420px; margin-bottom: 14px; }
+.tr-ancho .results-card table { table-layout: auto; min-width: 0; }
+.tr-ancho .search-input-wrap input:focus-visible { outline: none; }
+.tr-ancho .estado-pill { font-family: 'IBM Plex Sans', sans-serif; }
+.tr-ancho #tbodyResult .descripcion-cell { max-width: none; white-space: normal; }
+.tr-ancho th.num { text-align: right; }
+.tr-grupo { margin-bottom: 16px; }
+.tr-grupo .cart-item { margin: 8px 0 0; padding: 8px 12px 10px; }
+.tr-grupo .cart-item-top { align-items: center; margin-bottom: 4px; }
+.tr-grupo .cart-item-lote { font-size: 14px; font-weight: 600; margin: 0; }
+.tr-grupo .cart-item-remove { min-width: 36px; min-height: 36px; }
+.tr-grupo .tr-num { width: 130px; }
 
 .tr-acciones { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
 .tr-acciones .fin { margin-left: auto; }
@@ -96,12 +105,27 @@
 #ocupado { z-index: 1100; }
 #ocupado .form-hint { margin-top: 10px; }
 
+@media (min-width: 1181px) {
+  .tr-ancho .tr-barra { margin-bottom: 0; }
+  .tr-metas { display: none; }
+  .tr-ancho .tr-encabezado { display: grid; grid-template-columns: auto minmax(0, 720px); justify-content: space-between; align-items: center; gap: 32px; padding: 10px 16px; }
+}
+@media (max-width: 1180px) {
+  .tr-ancho .etiquetas-layout { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; overflow: visible; }
+  .tr-ancho .results-card, .tr-ancho .cart-card { height: auto; }
+  .tr-ancho .results-card .table-wrap { max-height: 60vh; }
+}
 @media (max-width: 760px) {
   .tr-main { padding: 12px 12px 32px; }
   .tr-articulos li { grid-template-columns: minmax(0, 1fr) auto; }
   .tr-articulos .nombre-articulo { grid-row: 2; grid-column: 1 / -1; }
-  .tr-armar { grid-template-columns: minmax(0, 1fr); }
-  .tr-carrito { position: static; }
+  /* Cada lote como ficha: la tabla no cabe y dejaría "Agregar" fuera de la pantalla */
+  .tr-ancho .results-card thead, .tr-ancho .ubicacion-cell { display: none; }
+  .tr-ancho .results-card tbody tr:not(:has([colspan])) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 8px 12px; }
+  .tr-ancho #tbodyResult tr:not(:has([colspan])) td { border: 0; padding: 2px 0; }
+  .tr-ancho .results-card .descripcion-cell { grid-row: 2; grid-column: 1 / -1; }
+  .tr-ancho .lote-cell { grid-row: 3; }
+  .tr-ancho .btn-agregar { min-height: 44px; }
   .tr-item { grid-template-columns: minmax(0, 1fr); }
   .tr-derecha { flex-direction: row; flex-wrap: wrap; align-items: center; text-align: left; }
   .tr-pasos li:not(.actual) { font-size: 0; }

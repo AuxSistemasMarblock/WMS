@@ -106,6 +106,7 @@ const state = {
   t: null,            // transferencia abierta
   disponibles: null,  // lotes para armar el carrito
   carrito: new Map(), // loteId -> m² (texto del campo)
+  filtro: { texto: '', linea: '' }, // búsqueda de lotes del Jefe
   nueva: null
 };
 const es = (...roles) => roles.includes(state.rol) || state.rol === 'admin';
@@ -469,7 +470,7 @@ async function abrirDetalle(id, { conservarCarrito = false } = {}) {
     const t = await api(`/${id}`);
     if (mio !== turno) return;
     state.t = t;
-    if (!conservarCarrito) { state.carrito = new Map(); state.disponibles = null; }
+    if (!conservarCarrito) { state.carrito = new Map(); state.disponibles = null; state.filtro = { texto: '', linea: '' }; }
     pintarDetalle();
     if (t.estado === 'solicitada' && esJefe() && !t.operacion && !state.disponibles) await cargarDisponibles(mio);
   } catch (e) {
@@ -502,7 +503,7 @@ async function cargarDisponibles(mio = turno) {
 function pintarDetalle() {
   const { t } = state;
   const libre = !t.operacion;
-  const lineas = t.lineas.map(l => lineaHTML(t, l)).join('');
+  const armando = libre && t.estado === 'solicitada' && esJefe();
   const revisando = libre && t.estado === 'en_revision' && esAlmacen();
   $('vista').innerHTML = `
     <div class="tr-barra"><a class="tr-volver" href="#">← Transferencias</a></div>
@@ -510,21 +511,22 @@ function pintarDetalle() {
     ${libre ? accionesHTML(t) : ''}`;
   $('vistaExtra').innerHTML = `
     ${pendientesDe(t).map(c => cambioHTML(t, c)).join('')}
-    ${libre && t.estado === 'solicitada' && esJefe() ? `<div class="tr-armar"><div>${lineas}</div>
-      <aside class="tr-card tr-carrito" aria-label="Carrito"><h2>Carrito</h2><div id="carritoResumen">${resumenCarritoHTML(t)}</div>
-        <button class="btn btn-primary" data-accion="confirmar" ${state.carrito.size ? '' : 'disabled'}>Confirmar y apartar</button></aside></div>` : lineas}
+    ${armando ? armarHTML(t) : t.lineas.map(l => lineaHTML(t, l)).join('')}
     ${historialHTML(t)}`;
+  document.querySelector('.tr-main').classList.toggle('tr-ancho', armando);
+  if (armando) { pintarLotes(); pintarCarrito(); }
   mostrarLector(revisando);
 }
 
 function encabezadoHTML(t) {
   const actual = PASOS.findIndex(([, estados]) => estados.includes(t.estado));
-  return `<div class="tr-card">
-    <div class="tr-linea-head"><span class="tr-folio">${esc(t.folio)}</span>${badge(t.estado)}</div>
+  return `<div class="tr-card tr-encabezado">
+    <div class="tr-datos"><div class="tr-linea-head"><span class="tr-folio">${esc(t.folio)}</span>${badge(t.estado)}</div>
     <div class="tr-ruta" style="margin-top:4px">${esc(t.origen_nombre)} → ${esc(t.destino_nombre)}</div>
     <div class="tr-sub">Pidió: ${esc(t.solicitado_por)}${t.to_tranid ? ` · ${esc(t.to_tranid)}` : ''}${t.if_tranid ? ` · ${esc(t.if_tranid)}` : ''}</div>
     ${t.notas ? `<div class="tr-sub">Notas: ${esc(t.notas)}</div>` : ''}
     ${t.motivo_cancelacion ? `<div class="tr-sub">Motivo de cancelación: ${esc(t.motivo_cancelacion)}</div>` : ''}
+    <div class="tr-metas">${t.lineas.map(l => `<div class="tr-articulo">${esc(articulo(l))} <span class="tr-sub">${m2(l.m2_solicitados)} ${variacionTexto(l)}</span></div>`).join('')}</div></div>
     ${actual < 0 ? '' : `<ol class="tr-pasos">${PASOS.map(([n], i) =>
       `<li class="${i < actual ? 'hecho' : i === actual ? 'actual' : ''}"${i === actual ? ' aria-current="step"' : ''}>${n}</li>`).join('')}</ol>`}
   </div>`;
@@ -584,21 +586,15 @@ function avanceHTML(l, total) {
 }
 
 function lineaHTML(t, l) {
-  const armando = t.estado === 'solicitada' && esJefe() && !t.operacion;
-  const total = armando ? totalCarrito(l) : l.m2_apartados;
-  let cuerpo;
-  if (armando) {
-    cuerpo = carritoHTML(l);
-  } else {
-    const visibles = l.lotes.filter(x => x.estado !== 'liberado');
-    cuerpo = visibles.length ? `<ul class="tr-lotes">${visibles.map(x => loteHTML(t, x)).join('')}</ul>` : '<p class="tr-sub">Sin lotes apartados.</p>';
-  }
-  return `<div class="tr-card" data-material="${l.id}">
+  const total = l.m2_apartados;
+  const visibles = l.lotes.filter(x => x.estado !== 'liberado');
+  const cuerpo = visibles.length ? `<ul class="tr-lotes">${visibles.map(x => loteHTML(t, x)).join('')}</ul>` : '<p class="tr-sub">Sin lotes apartados.</p>';
+  return `<div class="tr-card">
     <div class="tr-linea-head">
       <div><span class="tr-sku">${esc(articulo(l))}</span></div>
       <span class="tr-m2">${m2(total)} de ${m2(l.m2_solicitados)}</span>
     </div>
-    <div data-avance="${l.id}">${avanceHTML(l, total)}</div>${cuerpo}</div>`;
+    ${avanceHTML(l, total)}${cuerpo}</div>`;
 }
 
 function loteHTML(t, x) {
@@ -651,58 +647,115 @@ function historialHTML(t) {
 const disponiblesDe = l => (Array.isArray(state.disponibles) ? state.disponibles.filter(x => x.articuloId === l.articulo_id) : []);
 const totalCarrito = l => suma(disponiblesDe(l).filter(x => state.carrito.has(x.loteId)).map(x => state.carrito.get(x.loteId)));
 
-function carritoHTML(l) {
-  if (!state.disponibles) return '<div class="loading-inline" style="margin-top:12px">Consultando disponibles en NetSuite…</div>';
-  if (state.disponibles.error) return errorCarga(state.disponibles.error);
-  const sugeridos = new Set(l.lotes.filter(x => x.es_sugerido && x.estado !== 'liberado').map(x => x.lote_id));
-  const lotes = [...disponiblesDe(l)].sort((a, b) => sugeridos.has(b.loteId) - sugeridos.has(a.loteId) || a.lote.localeCompare(b.lote));
-  const perdidos = l.lotes.filter(x => sugeridos.has(x.lote_id) && !lotes.some(d => d.loteId === x.lote_id));
-  return `${perdidos.length ? `<p class="tr-sub">Ya no está disponible el sugerido ${esc(perdidos.map(x => x.lote).join(', '))}.</p>` : ''}
-    ${lotes.length ? `<ul class="tr-lotes lista">${lotes.map(x =>
-      loteCarritoHTML(x, sugeridos.has(x.loteId))).join('')}</ul>`
-      : '<p class="tr-sub" style="margin-top:8px">No hay lotes disponibles de este material.</p>'}`;
+const sugeridosDe = l => new Set(l.lotes.filter(x => x.es_sugerido && x.estado !== 'liberado').map(x => x.lote_id));
+const nombreDe = l => articulo(l).replace(`${l.sku} · `, '');
+
+/** Misma distribución que Etiquetas (css/etiquetas.css): búsqueda, existencias y carrito. */
+function armarHTML(t) {
+  const { texto, linea } = state.filtro;
+  return `<section class="search-bar">
+      <div class="search-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="buscarLote" type="text" autocomplete="off" aria-label="Buscar lotes" placeholder="Buscar por SKU, lote o descripción..." value="${esc(texto)}" />
+      </div>
+      ${t.lineas.length > 1 ? `<div class="search-filters"><select id="filtroArticulo" class="filter-select" aria-label="Artículo">
+        <option value="">Todos los artículos solicitados</option>${t.lineas.map(l =>
+          `<option value="${l.id}"${String(l.id) === linea ? ' selected' : ''}>${esc(articulo(l))}</option>`).join('')}</select></div>` : ''}
+    </section>
+    <div class="etiquetas-layout">
+      <section class="results-card">
+        <div class="card-head"><div class="card-title">Stock disponible <span class="count-badge" id="countResult">0</span></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>SKU</th><th>Descripción</th><th>Lote</th><th>Ubicación</th><th class="num">Disponible</th><th class="num"></th></tr></thead>
+          <tbody id="tbodyResult"></tbody>
+        </table></div>
+      </section>
+      <aside class="cart-card" aria-label="Carrito">
+        <div class="card-head">
+          <div class="card-title">Lotes seleccionados <span class="count-badge" id="countCart">0</span></div>
+          <button class="btn btn-ghost btn-sm" data-accion="vaciar-carrito">Limpiar</button>
+        </div>
+        <div class="cart-list" id="cartList"></div>
+        <div class="cart-footer">
+          <div class="cart-total"><span class="cart-total-label">Total a apartar</span><span class="cart-total-value" id="cartTotal">0</span><span class="cart-total-unit">m²</span></div>
+          <button class="btn btn-primary btn-wide" data-accion="confirmar" disabled>Confirmar y apartar</button>
+        </div>
+      </aside>
+    </div>`;
 }
 
-/** Lote disponible: se añade completo y sus m² se pueden bajar ya en el carrito. */
-function loteCarritoHTML(x, sugerido) {
-  const puesto = state.carrito.has(x.loteId);
-  const nombre = esc(x.lote);
-  return `<li class="tr-lote${puesto ? ' puesto' : ''}" data-renglon="${esc(x.loteId)}">
-    <span><span class="nombre">${nombre}</span> ${sugerido ? '<span class="estado-pill">Sugerido</span>' : ''}<br><span class="tr-sub">${m2(x.disponible)} disponibles</span></span>
-    <span class="fin">${puesto ? `<input class="tr-num" type="number" min="0" max="${x.disponible}" step="any" inputmode="decimal" aria-label="m² de ${nombre}"
-        data-carrito data-lote-m2="${esc(x.loteId)}" value="${esc(state.carrito.get(x.loteId))}" />` : ''}
-      <button class="btn chico ${puesto ? 'btn-ghost' : 'tr-anadir'}" data-accion="alternar-lote" data-id="${esc(x.loteId)}"
-        aria-label="${puesto ? 'Quitar' : 'Añadir'} ${nombre}">${puesto ? 'Quitar' : 'Añadir'}</button></span></li>`;
+/** Solo lotes con disponible de los artículos solicitados; los sugeridos van primero. */
+function pintarLotes() {
+  const { t, disponibles, filtro } = state;
+  const aviso = html => { $('tbodyResult').innerHTML = `<tr><td colspan="6">${html}</td></tr>`; };
+  if (!disponibles) return aviso('<div class="loading-inline">Consultando disponibles en NetSuite…</div>');
+  if (disponibles.error) return aviso(errorCarga(disponibles.error));
+
+  const palabras = sinAcentos(filtro.texto).split(/\s+/).filter(Boolean);
+  const filas = t.lineas.filter(l => !filtro.linea || String(l.id) === filtro.linea).flatMap(l => {
+    const sugeridos = sugeridosDe(l);
+    return disponiblesDe(l).map(x => ({ ...x, l, sugerido: sugeridos.has(x.loteId) }));
+  }).filter(x => { const v = sinAcentos(`${x.l.sku} ${x.l.descripcion} ${x.lote}`); return palabras.every(p => v.includes(p)); })
+    .sort((a, b) => b.sugerido - a.sugerido || a.l.id - b.l.id || a.lote.localeCompare(b.lote));
+  const perdidos = t.lineas.flatMap(l => l.lotes.filter(x => sugeridosDe(l).has(x.lote_id) && !disponibles.some(d => d.loteId === x.lote_id)));
+
+  $('countResult').textContent = filas.length;
+  $('tbodyResult').innerHTML = (perdidos.length ? `<tr><td colspan="6" class="tr-sub">Ya no está disponible el sugerido ${esc(perdidos.map(x => x.lote).join(', '))}.</td></tr>` : '') +
+    (filas.length ? filas.map(x => {
+      const puesto = state.carrito.has(x.loteId);
+      return `<tr>
+        <td class="sku-cell">${esc(x.l.sku)}</td>
+        <td class="descripcion-cell">${esc(nombreDe(x.l))}</td>
+        <td class="lote-cell">${esc(x.lote)}${x.sugerido ? ' <span class="estado-pill">Sugerido</span>' : ''}</td>
+        <td class="ubicacion-cell">${esc(t.origen_nombre)}</td>
+        <td class="num">${m2(x.disponible)}</td>
+        <td class="num"><button class="btn-agregar${puesto ? ' agregado' : ''}" data-accion="agregar-lote" data-id="${esc(x.loteId)}" ${puesto ? 'disabled' : ''}
+          aria-label="${puesto ? 'Agregado' : 'Agregar'} ${esc(x.lote)}">${puesto ? '✓ Agregado' : '+ Agregar'}</button></td></tr>`;
+    }).join('') : `<tr><td colspan="6"><div class="empty-state">${palabras.length ? 'Sin resultados. Ajusta la búsqueda.' : 'No hay lotes disponibles de lo solicitado.'}</div></td></tr>`);
 }
 
-function alternarLote(id) {
-  const x = state.disponibles.find(l => l.loteId === id);
-  if (!state.carrito.delete(id)) state.carrito.set(id, x.disponible);
-  const renglon = document.querySelector(`[data-renglon="${CSS.escape(id)}"]`);
-  const sugerido = lotesDe(state.t, 'sugerido', 'apartado').some(l => l.lote_id === id && l.es_sugerido);
-  renglon.outerHTML = loteCarritoHTML(x, sugerido);
-  document.querySelector(`[data-renglon="${CSS.escape(id)}"] button`).focus();
+/** Cada artículo con su meta y sus lotes; los m² de un lote se pueden bajar aquí. */
+function pintarCarrito() {
+  $('cartList').innerHTML = state.t.lineas.map(l => {
+    const total = totalCarrito(l);
+    return `<div class="tr-grupo" data-material="${l.id}">
+      <div class="cart-item-sku">${esc(l.sku)}</div><div class="tr-articulo">${esc(nombreDe(l))}</div>
+      <div class="tr-m2">${m2(total)} de ${m2(l.m2_solicitados)}</div>
+      <div data-avance>${avanceHTML(l, total)}</div>
+      ${disponiblesDe(l).filter(x => state.carrito.has(x.loteId)).map(x => `<div class="cart-item">
+        <div class="cart-item-top"><div class="cart-item-lote">${esc(x.lote)}</div>
+          <button class="cart-item-remove" data-accion="quitar-lote" data-id="${esc(x.loteId)}" title="Quitar" aria-label="Quitar ${esc(x.lote)}">✕</button></div>
+        <div class="cart-item-qty"><input class="tr-num" type="number" min="0" max="${x.disponible}" step="any" inputmode="decimal" aria-label="m² de ${esc(x.lote)}"
+          data-carrito data-lote-m2="${esc(x.loteId)}" value="${esc(state.carrito.get(x.loteId))}" /><span class="qty-max">Máx ${m2(x.disponible)}</span></div></div>`).join('')}</div>`;
+  }).join('') + (state.carrito.size ? '' : '<div class="cart-empty">Agrega lotes desde los resultados</div>');
   refrescarCarrito();
 }
-
-const resumenCarritoHTML = t => t.lineas.map(l => {
-  const puestos = disponiblesDe(l).filter(x => state.carrito.has(x.loteId));
-  return `<div class="tr-resumen"><div class="tr-linea-head"><span class="tr-sku">${esc(articulo(l))}</span>
-      <span class="tr-m2">${m2(totalCarrito(l))} de ${m2(l.m2_solicitados)}</span></div>
-    ${puestos.length ? `<ul>${puestos.map(x => `<li><span class="nombre">${esc(x.lote)}</span><span class="tr-m2">${m2(state.carrito.get(x.loteId) || 0)}</span></li>`).join('')}</ul>`
-      : '<p class="tr-sub">Sin lotes añadidos.</p>'}</div>`;
-}).join('');
 
 /** Actualiza totales sin redibujar, para no perder el foco del campo. */
 function refrescarCarrito() {
   state.t.lineas.forEach(l => {
     const total = totalCarrito(l);
-    const card = document.querySelector(`[data-material="${l.id}"]`);
-    card.querySelector('.tr-m2').textContent = `${m2(total)} de ${m2(l.m2_solicitados)}`;
-    card.querySelector('[data-avance]').innerHTML = avanceHTML(l, total);
+    const grupo = document.querySelector(`[data-material="${l.id}"]`);
+    grupo.querySelector('.tr-m2').textContent = `${m2(total)} de ${m2(l.m2_solicitados)}`;
+    grupo.querySelector('[data-avance]').innerHTML = avanceHTML(l, total);
   });
-  $('carritoResumen').innerHTML = resumenCarritoHTML(state.t);
+  $('cartTotal').textContent = m2(suma([...state.carrito.values()])).replace(' m²', '');
+  $('countCart').textContent = state.carrito.size;
   document.querySelector('[data-accion="confirmar"]').disabled = !state.carrito.size;
+  document.querySelector('[data-accion="vaciar-carrito"]').disabled = !state.carrito.size;
+}
+
+/** Agrega el lote completo, lo quita, o vacía el carrito si no se indica cuál. */
+function cambiarCarrito(id, agregar) {
+  if (agregar) state.carrito.set(id, state.disponibles.find(x => x.loteId === id).disponible);
+  else if (id) state.carrito.delete(id);
+  else state.carrito.clear();
+  pintarLotes();
+  pintarCarrito();
+  // El botón que se presionó ya no sirve: el foco pasa al siguiente lote por agregar
+  const botones = [...document.querySelectorAll('.btn-agregar')];
+  const desde = Math.max(0, botones.findIndex(b => b.dataset.id === id));
+  (botones.slice(desde).find(b => !b.disabled) || $('buscarLote')).focus({ preventScroll: true });
 }
 
 /** Casilla o m² de un lote sugerido por Supply Chain. */
@@ -801,7 +854,9 @@ const ACCIONES = {
   recargar: () => navegar(),
   crear,
   'quitar-material': i => { state.nueva.lineas.splice(Number(i), 1); pintarNueva(); },
-  'alternar-lote': alternarLote,
+  'agregar-lote': id => cambiarCarrito(id, true),
+  'quitar-lote': id => cambiarCarrito(id, false),
+  'vaciar-carrito': () => cambiarCarrito(),
   confirmar,
   reportar: id => reportar(Number(id)),
   reintentar: () => actuar('/reintentar', {}, { texto: 'Reintentando…', ...NS, exito: 'Operación terminada' }),
@@ -865,6 +920,7 @@ function navegar() {
   state.t = null;
   mostrarLector(false);
   $('vistaExtra').innerHTML = '';
+  document.querySelector('.tr-main').classList.remove('tr-ancho');
   return ruta === 'nueva' ? abrirNueva() : abrirLista();
 }
 
@@ -908,6 +964,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('vista').addEventListener('change', e => { if (e.target.id === 'nOrigen') cambiarOrigen(e.target.value); });
   $('vistaExtra').addEventListener('input', e => {
+    if (e.target.id === 'buscarLote') { state.filtro.texto = e.target.value; pintarLotes(); }
+    if (e.target.id === 'filtroArticulo') { state.filtro.linea = e.target.value; pintarLotes(); }
     if (e.target.dataset.carrito === undefined) return;
     state.carrito.set(e.target.dataset.loteM2, e.target.value);
     refrescarCarrito();
