@@ -13,7 +13,10 @@ const { verifyToken, requireRole } = require('../middleware/auth');
 
 // WMS 2.0 · R1: el rol 'lider' audita y aprueba casos (antes lo hacía el
 // gerente). El gerente queda fuera del gestor de casos (solo ve Confronta).
-const ROLES_LECTURA = ['jefe_almacen', 'lider', 'admin'];
+// 'supply_chain' solo consulta: ve los casos y errores de todas las sucursales,
+// pero no crea, revisa ni comenta.
+const ROLES_LECTURA = ['jefe_almacen', 'lider', 'admin', 'supply_chain'];
+const ROLES_COMENTAR = ['jefe_almacen', 'lider', 'admin'];
 const ROLES_APROBAR = ['lider', 'admin'];
 // WMS 2.0 · R3: el lider "gestiona los casos" — puede crearlos desde la vista
 // "Por crear" (además del jefe que detecta el error y el admin).
@@ -25,7 +28,7 @@ router.get('/resumen', verifyToken, requireRole(...ROLES_LECTURA), controller.ge
 router.get('/tipos-justificacion', verifyToken, requireRole(...ROLES_LECTURA), controller.getTiposJustificacion);
 router.get('/discrepancias', verifyToken, requireRole(...ROLES_LECTURA), controller.getDiscrepancias);
 
-// Sync y listado/creación.
+// Sync (solo refresca los errores desde la confronta) y listado/creación.
 router.post('/sync', verifyToken, requireRole(...ROLES_LECTURA), controller.postSync);
 router.get('/', verifyToken, requireRole(...ROLES_LECTURA), controller.getCasos);
 router.post('/', verifyToken, requireRole(...ROLES_CREAR), controller.postCaso);
@@ -36,6 +39,6 @@ router.post('/:id/aprobar', verifyToken, requireRole(...ROLES_APROBAR), controll
 router.post('/:id/rechazar', verifyToken, requireRole(...ROLES_APROBAR), controller.postRechazar);
 router.put('/:id/reenviar', verifyToken, requireRole(...ROLES_JEFE_ADMIN), controller.putReenviar);
 router.post('/:id/retirar', verifyToken, requireRole(...ROLES_JEFE_ADMIN), controller.postRetirar);
-router.post('/:id/comentarios', verifyToken, requireRole(...ROLES_LECTURA), controller.postComentario);
+router.post('/:id/comentarios', verifyToken, requireRole(...ROLES_COMENTAR), controller.postComentario);
 
 module.exports = router;

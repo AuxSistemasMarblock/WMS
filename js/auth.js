@@ -102,6 +102,10 @@ async function completarLogin(data) {
     window.location.href = 'casos.html';
     return;
   }
+  if (rol === 'supply_chain') {
+    window.location.href = 'transferencias.html';
+    return;
+  }
 
   showMainView();
   await loadIFs();
@@ -150,6 +154,10 @@ function restoreSession() {
       // lider a Casos.
       if (rawRol === 'gerente' || rawRol === 'lider') {
         window.location.href = rawRol === 'gerente' ? 'dashboard.html' : 'casos.html';
+        return;
+      }
+      if (rawRol === 'supply_chain') {
+        window.location.href = 'transferencias.html';
         return;
       }
 
@@ -216,6 +224,7 @@ function getRoleLabel(cargo) {
     'jefe_almacen': 'Jefe de Almacén',
     'lider': 'Líder de Almacén',
     'gerente': 'Gerente',
+    'supply_chain': 'Supply Chain',
     'cliente': 'Cliente',
     'admin': 'Administrador'
   };

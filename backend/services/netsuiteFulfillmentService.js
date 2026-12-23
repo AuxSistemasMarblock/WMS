@@ -24,12 +24,12 @@ function cleanSku(val) {
 }
 
 /**
- * Extrae el identificador de Sales Order del texto createdFrom
- * Ej: "Orden de venta #SO14627" -> "SO14627"
+ * Extrae el documento de origen (SO o TO) del texto createdFrom
+ * Ej: "Orden de venta #SO14627" -> "SO14627", "Orden de traslado #TO159" -> "TO159"
  */
 function extractSo(val) {
   if (!val) return null;
-  const match = String(val).match(/SO\d+/i);
+  const match = String(val).match(/\b[ST]O\d+/i);
   return match ? match[0].toUpperCase() : String(val).trim();
 }
 

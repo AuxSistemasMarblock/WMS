@@ -337,3 +337,16 @@
   background: var(--badge-error-bg);
   border-color: var(--badge-error-text);
 }
+
+/* Los errores de NetSuite son largos: se muestran completos también en celular */
+#toast { white-space: normal; width: max-content; max-width: calc(100vw - 32px); border-radius: 14px; }
+
+/* Nombre completo del artículo bajo el SKU */
+.td-nombre {
+  display: block;
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.td-nombre:empty { display: none; }

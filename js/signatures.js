@@ -97,11 +97,25 @@ function initSignaturePad() {
   return signaturePad;
 }
 
+/** Las IF de una transferencia del WMS las firman siempre el Auxiliar y el Jefe. */
+function esSalidaDeTransferencia() {
+  return (typeof esModoMulti === 'function' && esModoMulti())
+    ? multiState.grupo.some(g => g.esTransferencia)
+    : Boolean(selectedIF?.esTransferencia);
+}
+
 /**
  * Determinar firmas requeridas según cantidad de placas.
  * WMS 2.0 · U3: en Multi-IF los umbrales se agregan sobre el TOTAL del grupo.
  */
 function getRequiredSignatures() {
+  if (esSalidaDeTransferencia()) {
+    return {
+      auxAlmacen: { label: 'Auxiliar de Almacén', required: true, icon: '👤' },
+      jefeAlmacen: { label: 'Jefe de Almacén', required: true, icon: '👔' }
+    };
+  }
+
   const placaCount = (typeof esModoMulti === 'function' && esModoMulti())
     ? (typeof getActiveRecords === 'function' ? getActiveRecords().length : 0)
     : records.length;

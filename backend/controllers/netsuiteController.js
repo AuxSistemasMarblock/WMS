@@ -6,7 +6,10 @@ const { esVisibleParaUbicacion } = require('../services/locationScope');
 const confrontaService = require('../services/confrontaService');
 const netsuiteSearchService = require('../services/netsuiteSearchService');
 const netsuiteFulfillmentService = require('../services/netsuiteFulfillmentService');
+const { getExistencias } = require('../services/existenciasService');
 const auditService = require('../services/auditService');
+const transferencias = require('../services/transferenciasService');
+const { compararSalida } = require('../services/transferenciasReglas');
 
 function extractLocation(location) {
   if (typeof location === 'string') return location;
@@ -91,7 +94,14 @@ const getIFs = async (req, res) => {
     } else {
       filteredIFs = filterIFsByUserLocation(allIFs, nombreUbicacion);
     }
-    const formattedIFs = filteredIFs.map(formatIFRecord);
+    // Sin este dato las ventas siguen igual, y /submit valida las transferencias de todos modos
+    const deTransferencia = await transferencias.ifsPorEnviar().catch(e => {
+      console.error('[ifs] No se pudieron identificar las transferencias:', e.message);
+      return new Set();
+    });
+    const formattedIFs = filteredIFs.map(r => ({
+      ...formatIFRecord(r), esTransferencia: deTransferencia.has(String(r.id))
+    }));
 
     res.json({
       ifs: formattedIFs,
@@ -192,6 +202,32 @@ const getIFsLineas = async (req, res) => {
 };
 
 /**
+ * GET /netsuite/articulos
+ * { articulos: { SKU: nombre } }. Solo nombres, sin existencias: lo consulta
+ * cualquier rol del escáner. Si el nombre ya empieza con el SKU, no se repite.
+ */
+const HORA_MS = 60 * 60 * 1000;
+let nombresCache = { articulos: null, at: 0 };
+const getArticulos = async (req, res) => {
+  try {
+    if (!nombresCache.articulos || Date.now() - nombresCache.at > HORA_MS) {
+      const articulos = {};
+      for (const { sku, descripcion } of await getExistencias()) {
+        const clave = String(sku || '').trim().toUpperCase();
+        const nombre = String(descripcion || '').trim();
+        if (!clave || !nombre) continue;
+        articulos[clave] = nombre.toUpperCase().startsWith(`${clave} `) ? nombre.slice(clave.length).trim() : nombre;
+      }
+      nombresCache = { articulos, at: Date.now() };
+    }
+    res.json({ articulos: nombresCache.articulos });
+  } catch (error) {
+    console.error('getArticulos error:', error.message);
+    res.status(502).json({ error: 'No se pudieron consultar los nombres de artículos' });
+  }
+};
+
+/**
  * Convertir base64 a Buffer
  */
 function base64ToBuffer(base64String) {
@@ -256,6 +292,40 @@ async function uploadFileToNetSuite(fileBuffer, fileName, parentFolderId) {
 }
 
 /**
+ * Salida de una transferencia: siempre Auxiliar y Jefe, y solo termina bien si
+ * la IF quedó en Shipped (transferenciasService.enviar).
+ */
+async function enviarTransferencia(req, res, transferencia) {
+  const { ifTranid, ifInternalId, items, signatures } = req.body;
+  const placas = items.filter(Boolean);
+  const usuario = { ...req.user, rol: String(req.user.rol).toLowerCase().trim() };
+  const registrar = detalle => auditService.registrarDesdeReq(req, {
+    usuarioId: req.user.id, tipoEvento: auditService.TIPOS.ENVIO, accion: 'submit_netsuite', entidad: 'netsuite',
+    detalle: {
+      if_tranid: ifTranid, if_internal_id: ifInternalId, transferencia: transferencia.folio, items: placas.length, ...detalle
+    }
+  });
+  try {
+    const t = await transferencias.enviar(transferencia.id, usuario, { items: placas, firmas: signatures }, tipos =>
+      Promise.all(tipos.map(tipo => uploadFileToNetSuite(
+        base64ToBuffer(signatures[tipo]), `${ifTranid}_${tipo}.png`, config.netsuite.getFolderId(tipo)
+      ))).catch(e => {
+        console.error(`[submit] Firmas de ${ifTranid}:`, e.message);
+        throw Object.assign(new Error('No se pudieron guardar las firmas en NetSuite. Inténtalo de nuevo.'), { status: 502 });
+      }));
+    registrar({ resultado: 'success', if_status_updated: true });
+    return res.json({
+      status: 'success', message: `Transferencia ${t.folio} enviada`, ifTranid, ifInternalId,
+      itemsCount: placas.length, ifStatusUpdated: true, timestamp: new Date().toISOString()
+    });
+  } catch (e) {
+    if (!e.status) throw e;
+    registrar({ resultado: 'error', error: e.message });
+    return res.status(e.status).json({ status: 'error', error: e.message, code: e.code });
+  }
+}
+
+/**
  * Enviar datos de escaneo y firmas a NetSuite File Cabinet
  */
 const submitData = async (req, res) => {
@@ -270,6 +340,9 @@ const submitData = async (req, res) => {
     if (!ifInternalId) {
       return res.status(400).json({ error: 'ifInternalId es requerido para actualizar el estado' });
     }
+
+    const transferencia = await transferencias.buscarPorIF(ifInternalId);
+    if (transferencia) return await enviarTransferencia(req, res, transferencia);
 
     // Obtener info de ubicación
     const { data: ubicacion } = await supabase
@@ -559,6 +632,21 @@ const validarConfronta = async (req, res) => {
       return res.status(400).json({ error: 'ifTranid e items (no vacío) son requeridos' });
     }
 
+    // Las placas de una transferencia ya se contaron lote por lote en la revisión.
+    // Si la consulta falla sigue como venta: /submit vuelve a comprobarlo y no deja salir una transferencia así
+    const transferencia = await transferencias.buscarPorIF(ifInternalId).catch(e => {
+      console.error('[validarConfronta] No se pudo consultar si es transferencia:', e.message);
+      return null;
+    });
+    if (transferencia) {
+      try { transferencias.sinProblema(transferencia); } catch (e) { return res.status(e.status).json({ error: e.message, code: e.code }); }
+      const discrepancias = compararSalida(transferencia, items.filter(Boolean));
+      return res.json({
+        ok: !discrepancias.length, ifTranid, esTransferencia: true, discrepancias,
+        message: discrepancias.length ? 'Se detectaron discrepancias en la confronta' : 'Confronta limpia sin discrepancias'
+      });
+    }
+
     const userUbicacionId = req.user.ubicacion_id;
     let locationName = '';
     if (userUbicacionId) {
@@ -785,6 +873,7 @@ const autorizarConfrontaPin = async (req, res) => {
 module.exports = {
   getIFs,
   getIFsLineas,
+  getArticulos,
   submitData,
   diagnosticTest,
   validarConfronta,

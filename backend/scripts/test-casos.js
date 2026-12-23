@@ -348,6 +348,8 @@ function pruebasScopeUbicacion() {
   check('gerente ve cualquier ubicación', vis(gerente, 'OUTLET MEX', 'GDL') === true);
   const admin = { user: { rol: 'admin' } };
   check('admin ve cualquier ubicación', vis(admin, 'OUTLET MEX', 'GDL') === true);
+  const supplyChain = { user: { rol: 'supply_chain' } };
+  check('supply_chain ve cualquier ubicación', vis(supplyChain, 'OUTLET MEX', null) === true);
 }
 
 // ============================================================

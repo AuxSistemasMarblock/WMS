@@ -97,6 +97,7 @@ const ROL_LABELS = {
   'aux_almacen': 'Aux. Almacén',
   'lider': 'Líder de Almacén',
   'gerente': 'Gerente',
+  'supply_chain': 'Supply Chain',
   'cliente': 'Cliente'
 };
 function rolLabel(rol) { return ROL_LABELS[rol] || rol || '—'; }

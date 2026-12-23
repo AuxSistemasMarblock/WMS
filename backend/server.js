@@ -46,6 +46,7 @@ app.use('/api/etiquetas', require('./routes/etiquetas'));
 app.use('/api/casos', require('./routes/casos'));
 app.use('/api/auditoria', require('./routes/auditoria'));
 app.use('/api/usuarios', require('./routes/usuarios'));
+app.use('/api/transferencias', require('./routes/transferencias'));
 
 // Error handling
 app.use((err, req, res, next) => {

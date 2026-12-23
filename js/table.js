@@ -5,6 +5,35 @@
 
 let records = [];
 
+// Nombre completo de cada artículo (el QR solo trae el SKU). Es solo para mostrar:
+// no se guarda en `records`, así que no cambia lo que se envía a NetSuite ni a Sheets.
+let nombresArticulos = null;
+
+async function cargarNombresArticulos() {
+    if (nombresArticulos) return;
+    try {
+        const res = await authenticatedFetch('/netsuite/articulos', { skipAutoLogout: true });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        nombresArticulos = (await res.json()).articulos;
+        // Placas escaneadas antes de que llegaran los nombres
+        document.querySelectorAll('[data-nombre-sku]').forEach((el) => {
+            el.textContent = nombreArticulo(el.dataset.nombreSku);
+        });
+    } catch (e) {
+        console.warn('No se cargaron los nombres de artículos:', e.message);
+    }
+}
+
+function nombreArticulo(sku) {
+    const clave = String(sku || '').trim().toUpperCase();
+    return (nombresArticulos && Object.hasOwn(nombresArticulos, clave)) ? nombresArticulos[clave] : '';
+}
+
+/** SKU con el nombre completo debajo */
+function skuConNombre(sku) {
+    return `${esc(sku)}<span class="td-nombre" data-nombre-sku="${esc(sku)}">${esc(nombreArticulo(sku))}</span>`;
+}
+
 /**
  * Valida que los campos obligatorios estén completos
  * @returns {boolean} True si son válidos
@@ -45,7 +74,7 @@ function addRecord(item) {
     tr.className = 'new-row';
     tr.innerHTML = `
     <td class="td-idx">${idx}</td>
-    <td class="td-sku">${esc(item.sku)}</td>
+    <td class="td-sku">${skuConNombre(item.sku)}</td>
     <td class="td-lote">${esc(item.lote)}</td>
     <td>${esc(item.ubicacion)}</td>
     <td class="td-time">${item.hora}</td>
@@ -68,7 +97,7 @@ function renderTableSimple() {
     document.getElementById('tableBody').innerHTML = activos.map(({ r, i }) => `
     <tr>
       <td class="td-idx">${i + 1}</td>
-      <td class="td-sku">${esc(r.sku)}</td>
+      <td class="td-sku">${skuConNombre(r.sku)}</td>
       <td class="td-lote">${esc(r.lote)}</td>
       <td>${esc(r.ubicacion || '')}</td>
       <td class="td-time">${esc(r.hora || '')}</td>

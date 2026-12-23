@@ -340,8 +340,8 @@ async function cargarSucursales() {
     sel.innerHTML = '';
 
     const rawRol = (user?.rol || '').toLowerCase().trim();
-    // WMS 2.0 · R1: admin y lider ven todas las sucursales; el gerente solo la suya.
-    const isGlobal = rawRol === 'admin' || rawRol === 'lider';
+    // WMS 2.0 · R1: admin, lider y supply_chain ven todas las sucursales; el gerente solo la suya.
+    const isGlobal = ['admin', 'lider', 'supply_chain'].includes(rawRol);
 
     if (isGlobal) {
       const optTodas = el('option', { value: '' }, 'Todas las sucursales');
@@ -1204,10 +1204,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const user = getCurrentUser();
-  // Clave exacta del rol (WMS 2.0 · R1): admin y lider ven todo; gerente solo
+  // Clave exacta del rol (WMS 2.0 · R1): admin, lider y supply_chain ven todo; gerente solo
   // su ubicación (el backend además fuerza el scope).
   const rol = (user?.rol || '').toLowerCase().trim();
-  if (rol !== 'admin' && rol !== 'lider' && rol !== 'gerente') {
+  if (!['admin', 'lider', 'gerente', 'supply_chain'].includes(rol)) {
     window.location.href = 'index.html';
     return;
   }
@@ -1243,6 +1243,7 @@ function getRoleLabel(cargo) {
     'aux_almacen': 'Aux. Almacén',
     'jefe_almacen': 'Jefe de Almacén',
     'lider': 'Líder de Almacén',
+    'supply_chain': 'Supply Chain',
     'gerente': 'Gerente',
     'cliente': 'Cliente',
     'admin': 'Administrador'

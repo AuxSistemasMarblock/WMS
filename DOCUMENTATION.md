@@ -42,7 +42,8 @@
    - 6.1 Catálogo de Endpoints
    - 6.2 Middlewares de Seguridad y Control de Acceso
    - 6.3 Especificación Detallada de Contratos (Request / Response)
-   - 6.4 Alta de Usuarios con Token de Administrador
+   - 6.4 Transferencias entre almacenes (`/api/transferencias`)
+   - 6.5 Alta de Usuarios con Token de Administrador
 7. [Arquitectura de Servicios del Backend (`backend/services/`)](#7-arquitectura-de-servicios-del-backend)
    - 7.1 `confrontaService.js`
    - 7.2 `googleSheetsService.js`
@@ -176,6 +177,7 @@ La autenticación se realiza mediante tokens JWT firmados (`HS256`, 24h de expir
 | `jefe_almacen` | `index.html` | ✅ Lectura / Despacho | ✅ Consulta / Impresión | ❌ Sin acceso | ✅ Justifica errores de su ubicación | ❌ Sin acceso |
 | `gerente` | `dashboard.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Auditoría Global (Todas las sucursales) | ✅ Aprueba / Rechaza casos (Líder de Almacén) | ❌ Sin acceso |
 | `admin` | `dashboard.html` | ✅ Control Total | ✅ Control Total | ✅ Auditoría Global (Todas las sucursales) | ✅ Control Total | ✅ Exclusivo Admin |
+| `supply_chain` | `transferencias.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Consulta (Todas las sucursales) | ✅ Solo consulta (Todas las sucursales) | ❌ Sin acceso |
 | `cliente` | `index.html` | ✅ Solo Firma | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 
 > **Rol efectivo en el Gestor de Casos**: el `jefe_almacen` crea y da seguimiento a los casos de las discrepancias de **su** ubicación (respetando las ubicaciones compartidas); el `gerente` opera como **Líder de Almacén** y es el único rol junto con `admin` facultado para **aprobar o rechazar** los casos, adicionalmente a su acceso global al Dashboard.
@@ -190,6 +192,7 @@ El componente `js/nav.js` se ejecuta en `DOMContentLoaded` en todas las páginas
 - **Usuarios `jefe_almacen`**: Se renderizan accesos conmutables a **Escáner**, **Etiquetas** y **Casos**.
 - **Usuarios `gerente`**: Se renderizan accesos a **Dashboard** (con selector global de sucursales) y **Casos** (revisión y aprobación como Líder de Almacén).
 - **Usuarios `admin`**: Se renderizan accesos a **Escáner**, **Etiquetas**, **Dashboard** y **Casos** (control total de la plataforma).
+- **Usuarios `supply_chain`**: Se renderizan accesos a **Confronta**, **Casos** (solo consulta: no crea, aprueba, rechaza ni comenta) y **Transferencias**.
 
 ### 2.3 Modelo de Datos Relacional (PostgreSQL / Supabase)
 
@@ -645,6 +648,7 @@ WebUSB de Chrome/Edge en **Windows** solo expone dispositivos cuyo driver sea **
 | | `GET` | `/auth/netsuite/oauth/callback` | No | Público | Recepción de autorización OAuth 2.0 |
 | **NetSuite** | `GET` | `/netsuite/diagnostic` | No | Solo Dev | Prueba de conexión y dummy upload TBA |
 | | `GET` | `/netsuite/ifs` | JWT | Todos | Obtiene IFs pendientes filtradas por ubicación |
+| | `GET` | `/netsuite/articulos` | JWT | Todos | Nombre completo por SKU, solo para mostrarlo en el escáner (caché de 1 h) |
 | | `POST` | `/netsuite/submit` | JWT | Todos | Sube firmas al File Cabinet y cierra IF (`C`) |
 | **Firmas** | `POST` | `/firmas/upload` | JWT | Todos | Subida de firmas agrupadas (Legacy) |
 | | `POST` | `/firmas/upload/single` | JWT | Todos | Subida de firma individual a folder directo |
@@ -778,7 +782,48 @@ WebUSB de Chrome/Edge en **Windows** solo expone dispositivos cuyo driver sea **
 }
 ```
 
-### 6.4 Alta de Usuarios con Token de Administrador
+### 6.4 Transferencias entre almacenes (`/api/transferencias`)
+
+Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y funciones). Aux y Jefe solo ven las transferencias cuyo **origen** es de su sucursal; Supply Chain y admin ven todas. Admin puede ejecutar cualquier acción.
+
+| Método y ruta | Roles | Desde → hacia | Efecto en NetSuite |
+|---|---|---|---|
+| `GET /catalogos`, `GET /`, `GET /:id`, `GET /:id/disponibles` | Aux, Jefe, Supply Chain | | `disponibles` consulta sin caché |
+| `GET /existencias?origenId=` | Supply Chain | | |
+| `POST /` | Supply Chain | → `solicitada` | |
+| `POST /:id/confirmar` | Jefe | `solicitada` → `en_revision` o `por_autorizar` | Crea o ajusta la TO y aparta los lotes |
+| `POST /:id/autorizar` | Supply Chain | `por_autorizar` → `en_revision` o `solicitada` | |
+| `POST /:id/lotes/:loteId/revisar` | Aux, Jefe | `en_revision` | |
+| `POST /:id/cambios` | Aux, Jefe | `en_revision` | Aparta también el lote propuesto |
+| `POST /:id/cambios/:cambioId/decidir` | Jefe, Supply Chain | `en_revision` | Deja en la TO solo el lote elegido |
+| `POST /:id/cerrar-revision` | Aux, Jefe | `en_revision` → `por_aprobar` (Aux) o `preparada` (Jefe) | Si termina el Jefe, crea la IF en Picked |
+| `POST /:id/crear-if` | Jefe | `por_aprobar` → `preparada` | Crea la IF en Picked |
+| `POST /:id/devolver-revision` | Jefe | `por_aprobar` → `en_revision` | |
+| `POST /:id/en-riel` | Aux, Jefe | `preparada` → `en_riel` | IF a Packed |
+| `POST /:id/incidencia` | Aux, Jefe, Supply Chain | `preparada`, `en_riel` → `en_revision` (Jefe); los demás solo la reportan | Si la registra el Jefe, elimina la IF |
+| `POST /:id/incidencia/resolver` | Jefe | `preparada`, `en_riel` → `en_revision` si confirma | Elimina la IF si confirma |
+| `POST /:id/cancelar` | Supply Chain | cualquiera abierta → `cancelada` | Elimina la IF y cierra la TO |
+| `POST /:id/reintentar` | Aux, Jefe, Supply Chain | | Repite la operación que quedó a medias |
+
+- **Pantalla**: `transferencias.html` (`js/transferencias/app.js`), para Aux, Jefe, Supply Chain y admin. El menú muestra cuántas esperan al usuario; con el módulo desactivado y sin transferencias abiertas, el enlace se oculta (salvo a Supply Chain). La revisión física reutiliza `js/scanner.js`.
+  - **Lista**: tabla con lo que falta en cada una y, al lado, el resumen de la elegida con la decisión que le toca al rol. En pantallas angostas la fila abre la transferencia.
+  - **Solicitud**: se captura artículo por artículo. El resumen lleva una tarjeta por artículo con su meta y el total sugerido, sin listar cada lote.
+  - **Revisión**: al escanear un lote se cuentan las placas en su renglón. Para llevar otro lote se toca "Problema" y se escanea el nuevo, o se escanea directamente y se elige a cuál reemplaza. Los demás lotes se siguen revisando mientras se decide.
+- **Salida en el contenedor**: se registra en el escáner (`index.html`) eligiendo la IF. `GET /netsuite/ifs` marca las IF de transferencias con `esTransferencia`, y `/netsuite/confronta-validar` y `/netsuite/submit` las reconocen por `transferencias.if_id`:
+  - Se escanean todas las placas y se comparan por lote con las contadas en la revisión física. No se aceptan diferencias con PIN: se corrige el escaneo o se reporta el problema en Transferencias.
+  - Firman siempre el Auxiliar y el Jefe, sin importar la cantidad de placas (sin cliente ni gerente).
+  - La IF pasa a Shipped y la transferencia a `enviada` (evento `enviada`). Si NetSuite falla, `/netsuite/submit` responde con error. Repetir el envío no duplica nada.
+  - Multi-IF no permite juntar ventas y transferencias. Las TOs que no creó el WMS conservan el flujo de ventas.
+- **Solo lo disponible**: Supply Chain elige artículos con m² disponibles en el origen (no el físico), con su meta y su porcentaje de variación, ambos obligatorios. La meta no puede pasar de lo disponible; sugerir lotes es opcional. El Jefe solo ve los lotes disponibles de los artículos solicitados.
+- **Placas y m²**: el Jefe y el Auxiliar capturan placas y los m² se calculan (también se pueden editar). `medirPlacas` (`loteParser.js`) entrega `medida: { area, total }` en cada lote solo si sus m² dan placas enteras o con media; si no, `medida` es `null` y se capturan m². La media placa solo se ofrece si el lote la trae. Se guardan y se envían a NetSuite siempre m²; el lote completo usa exactamente lo disponible. En la revisión se espera una pieza por placa o media placa: contar menos propone reducir los m².
+- **Quién crea o elimina la IF**: solo el Jefe (o admin). El Auxiliar termina la revisión y la transferencia queda en `por_aprobar` («Por crear IF»). Con la IF creada, el Auxiliar y Supply Chain reportan problemas; `requiere_aprobacion` queda en `true` y la transferencia no avanza ni sale hasta que el Jefe confirme o descarte. El Auxiliar tampoco puede reintentar operaciones que crean o eliminan documentos. Cancelar sigue siendo de Supply Chain.
+- **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
+- **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
+- **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.
+- **Auditoría**: cada acción guarda su evento en `transferencia_eventos` dentro de la misma transacción.
+- **Prueba local**: `node scripts/test-transferencias.js` desde `backend/` (requiere Docker; no usa Supabase ni NetSuite reales).
+
+### 6.5 Alta de Usuarios con Token de Administrador
 
 > **⚠️ Deprecado (WMS 2.0 · R2)**: el flujo manual con `curl` fue reemplazado por la sección **Usuarios** de la interfaz (solo rol admin), que ofrece alta, edición de nombre/rol/ubicación/estado y reset de contraseña. Los endpoints equivalen a `GET/POST /api/usuarios`, `PATCH /api/usuarios/:id` y `POST /api/usuarios/:id/password` (todos con `requireAdmin`). El registro vía `POST /auth/register` sigue funcionando como API, pero ya no es el camino operativo.
 
@@ -933,6 +978,13 @@ Authorization: OAuth realm="9080139_SB1",
   1. **Upload de Firma**: Recibe `{ filename, contents (Base64), folder_id }`, crea el archivo mediante `N/file.create` (`file.Type.PNGIMAGE`) y lo persiste en el File Cabinet retornando `fileId`.
   2. **Cierre de IF**: Recibe `{ action: "updateIFStatus", internalId }`, carga el registro `N/record.load` (`record.Type.ITEM_FULFILLMENT`), actualiza `shipstatus = 'C'` y guarda el cambio.
 
+### 8.4.1 RESTlet de Transferencias (`wms_transferencias_restlet.js`)
+
+- **Estado**: flujo completo validado en sandbox. Lo usa `/api/transferencias` (§6.4) por medio de `netsuiteTransferService.js`.
+- **Operaciones**: consultar lotes; crear, actualizar y cancelar TOs; crear, empacar y eliminar sus IFs. El contrato está en la cabecera del archivo.
+- **Validación en sandbox**: `node scripts/probar-transferencias-sandbox.js --origen <id> --destino <id> --articulo <id> --cliente <id>` desde `backend/`. Crea registros de prueba y se niega a correr en producción.
+- **Prueba local sin NetSuite**: `node scripts/test-transferencias-restlet.js`.
+
 ### 8.5 UserEvent Script `wms_link_firmas.js` — Vinculación Automática
 
 - **Archivo en Repo**: [`wms_link_firmas.js`](file:///home/mrchilaquiles/Documents/Chamba/WMS/wms_link_firmas.js)
@@ -1075,6 +1127,11 @@ window.APP_CONFIG = {
 | `NETSUITE_TOKEN_ID` | **Sí** | `30f96ce0...` | Token ID generado para el usuario/rol `WMS` |
 | `NETSUITE_TOKEN_SECRET` | **Sí** | `44be223e...` | Token Secret generado para el usuario/rol `WMS` |
 | `NETSUITE_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2976&deploy=1` | URL completa del RESTlet de subida y cambio de estado |
+| `NETSUITE_TRANSFER_RESTLET_SCRIPT_ID` | No | `3000` | Script ID del RESTlet de transferencias (§8.4.1) |
+| `NETSUITE_TRANSFER_RESTLET_DEPLOY_ID` | No | `1` | Deployment del RESTlet de transferencias |
+| `TRANSFERENCIAS_ACTIVAS` | No | `true` | Permite crear transferencias. Sin `true` no se crean nuevas, pero las abiertas se pueden terminar o cancelar |
+| `TRANSFERENCIAS_VARIACION_PCT` | No | `5` | Variación por material que se propone al capturar (± %) |
+| `TRANSFERENCIAS_ALERTA_HORAS` | No | `48` | Horas sin avance para marcar la alerta |
 | `NETSUITE_SEARCH_RESTLET_URL` | **Sí** | `https://.../restlet.nl?script=2217&deploy=1` | URL completa del RESTlet ejecutor de Saved Searches |
 | `NETSUITE_SEARCH_ID` | No | `customsearch3672` | Búsqueda guardada de IFs pendientes a escanear |
 | `NETSUITE_SEARCH_IFS_ENVIADAS_ID` | No | `customsearch3679` | Búsqueda guardada de IFs enviadas para la confronta |

@@ -21,15 +21,21 @@
     },
     {
       url: 'dashboard.html',
-      roles: ['gerente', 'lider', 'admin'],
+      roles: ['gerente', 'lider', 'supply_chain', 'admin'],
       label: 'Confronta',
       icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>'
     },
     {
       url: 'casos.html',
-      roles: ['jefe_almacen', 'lider', 'admin'],
+      roles: ['jefe_almacen', 'lider', 'supply_chain', 'admin'],
       label: 'Casos',
       icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12l2 2 4-4"/></svg>'
+    },
+    {
+      url: 'transferencias.html',
+      roles: ['aux_almacen', 'jefe_almacen', 'supply_chain', 'admin'],
+      label: 'Transferencias',
+      icon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3l4 4-4 4"/><path d="M21 7H7"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h14"/></svg>'
     },
     {
       url: 'usuarios.html',
@@ -57,7 +63,7 @@
     let user = null;
     try { user = JSON.parse(sessionStorage.getItem('currentUser') || 'null'); } catch (e) { user = null; }
     // Clave exacta del rol (sin substrings ni fallback `cargo` — WMS 2.0 · R1)
-    const CLAVES_ROL = ['admin', 'jefe_almacen', 'aux_almacen', 'gerente', 'lider', 'cliente'];
+    const CLAVES_ROL = ['admin', 'jefe_almacen', 'aux_almacen', 'gerente', 'lider', 'cliente', 'supply_chain'];
     const rawRol = (user && (user.rol || '')) || '';
     const rol = CLAVES_ROL.includes(rawRol.toLowerCase().trim()) ? rawRol.toLowerCase().trim() : '';
 
@@ -70,7 +76,35 @@
       const active = i.url === current ? ' active' : '';
       return `<a href="${i.url}" class="app-nav-item${active}">${i.icon}<span>${i.label}</span></a>`;
     }).join('');
+    avisarTransferencias(nav, rol);
   }
+
+  /**
+   * Cuántas transferencias esperan a este usuario. Con el módulo desactivado y
+   * sin transferencias abiertas, el enlace se oculta (salvo a Supply Chain).
+   */
+  async function avisarTransferencias(nav, rol) {
+    const enlace = nav.querySelector('a[href="transferencias.html"]');
+    const token = sessionStorage.getItem('authToken');
+    if (!enlace || !token || typeof BACKEND_URL === 'undefined') return;
+    const visible = rol === 'supply_chain' || currentFile() === 'transferencias.html';
+    enlace.hidden = !visible;
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/transferencias`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const { activa, pendientes, transferencias } = await res.json();
+      enlace.hidden = !visible && !activa && !transferencias.length;
+      pintarPendientes(pendientes);
+    } catch (e) { /* sin conexión: el resto de la navegación sigue igual */ }
+  }
+
+  function pintarPendientes(n) {
+    const enlace = document.querySelector('#appNav a[href="transferencias.html"]');
+    if (!enlace) return;
+    enlace.querySelector('.app-nav-count')?.remove();
+    if (n) enlace.insertAdjacentHTML('beforeend', `<b class="app-nav-count" title="Esperan tu atención">${Number(n)}</b>`);
+  }
+  window.pintarPendientes = pintarPendientes;
 
   window.renderAppNav = renderAppNav;
 

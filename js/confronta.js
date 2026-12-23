@@ -101,6 +101,7 @@ async function validarYCompletarEnvio() {
     });
 
     const data = await response.json();
+    if (data.esTransferencia) selectedIF.esTransferencia = true;
 
     if (btn) {
       btn.innerHTML = originalHTML;
@@ -286,6 +287,7 @@ function mostrarModalAdvertenciaConfronta(discrepancias, tranidOverride) {
           <span class="confronta-disc-lote">${esc(d.lote || 'Sin lote')}</span>
           <span class="confronta-disc-sku">${esc(d.sku || 'SKU')}</span>
         </div>
+        <div class="td-nombre" data-nombre-sku="${esc(d.sku || '')}">${esc(nombreArticulo(d.sku))}</div>
         <div class="confronta-disc-error">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
           <span>${formatoTextoDiscrepancia(d)}</span>
@@ -297,6 +299,13 @@ function mostrarModalAdvertenciaConfronta(discrepancias, tranidOverride) {
 
   // Restablecer vistas del modal
   volverAAccionesConfronta();
+
+  // Una transferencia no sale con diferencias: el PIN solo aplica a ventas
+  const enTransferencia = esSalidaDeTransferencia();
+  document.getElementById('btnSolicitarAutorizacion').style.display = enTransferencia ? 'none' : '';
+  document.getElementById('confrontaHint').textContent = enTransferencia
+    ? 'Corrige el escaneo. Si el material no coincide, repórtalo en Transferencias. Diferencias:'
+    : 'Se detectaron los siguientes errores en los lotes escaneados:';
 
   // Limpiar buffer de pistola
   if (typeof clearScanBuffer === 'function') clearScanBuffer();

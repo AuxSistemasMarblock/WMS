@@ -12,6 +12,9 @@ router.get('/ifs', verifyToken, netsuiteController.getIFs);
 // WMS 2.0 · U3: líneas esperadas de un grupo de IFs (matching Multi-IF)
 router.post('/ifs/lineas', verifyToken, netsuiteController.getIFsLineas);
 
+// Nombre completo de cada SKU, para mostrarlo en el escáner (protegido)
+router.get('/articulos', verifyToken, netsuiteController.getArticulos);
+
 // Enviar datos y firmas (protegido)
 router.post('/submit', verifyToken, netsuiteController.submitData);
 

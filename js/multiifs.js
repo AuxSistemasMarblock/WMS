@@ -89,11 +89,18 @@ async function onMultiIFCheck(input) {
 
   if (input.checked) {
     if (multiState.grupo.some(g => g.tranid === tranid)) return;
+    // El grupo comparte firmas, y las de una venta y una transferencia son distintas
+    if (multiState.grupo.some(g => g.esTransferencia !== Boolean(IF.esTransferencia))) {
+      input.checked = false;
+      showToast('No se pueden juntar ventas y transferencias: llevan firmas distintas', 'error');
+      return;
+    }
     multiState.grupo.push({
       tranid: IF.tranid,
       internalId: IF.internalId,
       so: IF.sourceDoc || null,
       location: IF.location || '',
+      esTransferencia: Boolean(IF.esTransferencia),
       lineas: []
     });
     await cargarLineasGrupo();
@@ -215,7 +222,7 @@ function renderTableMulti() {
   const fila = (g) => `
     <tr data-if="${esc(g.ifTranid || '')}">
       <td class="td-idx">${g._idx + 1}</td>
-      <td class="td-sku">${esc(g.sku)}</td>
+      <td class="td-sku">${skuConNombre(g.sku)}</td>
       <td class="td-lote">${esc(g.lote)}</td>
       <td>${esc(g.ubicacion || '')}</td>
       <td class="td-time">${esc(g.hora || '')}</td>
