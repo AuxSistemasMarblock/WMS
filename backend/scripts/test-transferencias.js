@@ -251,13 +251,11 @@ async function main() {
   t = await ok(JEFE, 'POST', `/${t.id}/cambios/${t.cambios[0].id}/decidir`, { aprobar: true });
   assert.deepStrictEqual([await libre('10'), await libre('12')], [10, 0]);
   t = await ok(AUX, 'POST', `/${t.id}/cerrar-revision`);
-  assert.strictEqual(t.estado, 'por_aprobar'); // hubo cambios
-  await error(403, JEFE, 'POST', `/${t.id}/aprobar`, { aprobar: true });
-  t = await ok(SC, 'POST', `/${t.id}/aprobar`, { aprobar: true });
+  // Aunque hubo cambios, la IF la crea el almacén
   assert.ok(t.estado === 'preparada' && t.if_id && t.if_id !== ifAnterior);
   t = await cancelar(t);
   assert.deepStrictEqual([t.estado, await libre('11'), await libre('12')], ['cancelada', 10, 10]);
-  pasa('Incidencia, cambio con ambos lotes apartados, aprobación final y cancelación con IF');
+  pasa('Incidencia, cambio con ambos lotes apartados, IF creada por el almacén y cancelación con IF');
 
   // --- Lote sugerido y faltante: pasan por Supply Chain ---
   t = await ok(SC, 'POST', '/', solicitud(20, [{ loteId: '10', m2: 10 }]));

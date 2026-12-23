@@ -510,36 +510,19 @@ async function decidirCambio(id, cambioId, usuario, d) {
     fallar(409, 'La transferencia se quedaría sin material. Agrega otro lote o cancélala.');
   }
   return guardar(t, usuario, 'cambio_aprobado', {
-    cabecera: { requiere_aprobacion: true },
     lotes,
     cambios: [{ id: cambio.id, estado: 'aprobado', comentario }]
     // Al agregar, el lote ya está en la TO: no hay nada que cambiar en NetSuite
   }, cambio.tipo === 'agregar' ? [] : [pasoLotes(nueva)]);
 }
 
-/** Sin cambios en la revisión, la IF se crea de inmediato; si los hubo, la aprueba Supply Chain. */
+/** La IF siempre la crea el almacén: cada cambio ya se aprobó durante la revisión. */
 async function cerrarRevision(id, usuario, d) {
   const t = await abrir(id, usuario, ['en_revision'], d.version);
   if (cambiosPendientes(t).length) fallar(409, 'Hay cambios por decidir');
   const faltan = lotesEn(t, 'apartado').filter(x => !x.revisado_at);
   if (faltan.length) fallar(409, `Falta revisar: ${faltan.map(x => x.lote).join(', ')}`);
-  if (t.requiere_aprobacion) {
-    return guardar(t, usuario, 'revision_cerrada', { cabecera: { estado: 'por_aprobar' } });
-  }
   return guardar(t, usuario, 'if_creada', { cabecera: { estado: 'preparada' } }, [pasoIF(t)]);
-}
-
-async function aprobar(id, usuario, d) {
-  const t = await abrir(id, usuario, ['por_aprobar'], d.version);
-  const comentario = texto(d.comentario);
-  if (d.aprobar !== true) {
-    return guardar(t, usuario, 'revision_devuelta', {
-      cabecera: { estado: 'en_revision' }, datos: { comentario: textoRequerido(comentario, 'comentario') }
-    });
-  }
-  return guardar(t, usuario, 'if_creada', {
-    cabecera: { estado: 'preparada', requiere_aprobacion: false }, datos: { comentario }
-  }, [pasoIF(t)]);
 }
 
 async function enRiel(id, usuario, d) {
@@ -620,6 +603,6 @@ async function cancelar(id, usuario, d) {
 module.exports = {
   catalogos, existencias, listar, detalle, disponibles,
   crear, confirmar, autorizar, revisarLote, proponerCambio, decidirCambio,
-  cerrarRevision, aprobar, enRiel, incidencia, cancelar, reintentar,
+  cerrarRevision, enRiel, incidencia, cancelar, reintentar,
   buscarPorIF, ifsPorEnviar, enviar
 };

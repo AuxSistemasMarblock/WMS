@@ -793,8 +793,7 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
 | `POST /:id/lotes/:loteId/revisar` | Aux, Jefe | `en_revision` | |
 | `POST /:id/cambios` | Aux, Jefe | `en_revision` | Aparta también el lote propuesto |
 | `POST /:id/cambios/:cambioId/decidir` | Jefe, Supply Chain | `en_revision` | Deja en la TO solo el lote elegido |
-| `POST /:id/cerrar-revision` | Aux, Jefe | `en_revision` → `preparada`, o `por_aprobar` si hubo cambios | Crea la IF en Picked |
-| `POST /:id/aprobar` | Supply Chain | `por_aprobar` → `preparada` o `en_revision` | Crea la IF en Picked |
+| `POST /:id/cerrar-revision` | Aux, Jefe | `en_revision` → `preparada` | Crea la IF en Picked |
 | `POST /:id/en-riel` | Aux, Jefe | `preparada` → `en_riel` | IF a Packed |
 | `POST /:id/incidencia` | Aux, Jefe, Supply Chain | `preparada`, `en_riel` → `en_revision` | Elimina la IF |
 | `POST /:id/cancelar` | Supply Chain | cualquiera abierta → `cancelada` | Elimina la IF y cierra la TO |
@@ -811,6 +810,7 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
   - Multi-IF no permite juntar ventas y transferencias. Las TOs que no creó el WMS conservan el flujo de ventas.
 - **Solo lo disponible**: Supply Chain elige artículos con m² disponibles en el origen (no el físico), con su meta y su porcentaje de variación, ambos obligatorios. La meta no puede pasar de lo disponible; sugerir lotes es opcional. El Jefe solo ve los lotes disponibles de los artículos solicitados.
 - **Placas y m²**: el Jefe y el Auxiliar capturan placas y los m² se calculan (también se pueden editar). `medirPlacas` (`loteParser.js`) entrega `medida: { area, total }` en cada lote solo si sus m² dan placas enteras o con media; si no, `medida` es `null` y se capturan m². La media placa solo se ofrece si el lote la trae. Se guardan y se envían a NetSuite siempre m²; el lote completo usa exactamente lo disponible. En la revisión se espera una pieza por placa o media placa: contar menos propone reducir los m².
+- **Quién crea la IF**: siempre el almacén, al terminar la revisión. No hay aprobación final de Supply Chain: cada cambio se aprueba durante la revisión y no se puede terminar con uno pendiente. El estado `por_aprobar` y la columna `requiere_aprobacion` de la migración 0011 ya no se usan.
 - **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
 - **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
 - **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.

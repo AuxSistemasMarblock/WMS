@@ -8,7 +8,7 @@
 const EPS = 1e-5;
 const redondear = n => Math.round(Number(n) * 1e5) / 1e5;
 
-const ABIERTOS = ['solicitada', 'por_autorizar', 'en_revision', 'por_aprobar', 'preparada', 'en_riel'];
+const ABIERTOS = ['solicitada', 'por_autorizar', 'en_revision', 'preparada', 'en_riel'];
 
 const todosLosLotes = t => t.lineas.flatMap(l => l.lotes);
 const lotesEn = (t, ...estados) => todosLosLotes(t).filter(x => estados.includes(x.estado));
@@ -130,8 +130,7 @@ function quienDecide(t, cambio) {
 function pendienteDe(t) {
   switch (t.estado) {
     case 'solicitada': return ['jefe_almacen'];
-    case 'por_autorizar':
-    case 'por_aprobar': return ['supply_chain'];
+    case 'por_autorizar': return ['supply_chain'];
     case 'en_revision': {
       const cambios = cambiosPendientes(t);
       // El almacén sigue revisando los demás lotes mientras se decide un cambio

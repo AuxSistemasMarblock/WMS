@@ -61,7 +61,6 @@ const ESTADOS = {
   solicitada: ['Por apartar', 'pendiente'],
   por_autorizar: ['Carrito por autorizar', 'pendiente'],
   en_revision: ['En revisión física', 'curso'],
-  por_aprobar: ['Por aprobar', 'pendiente'],
   preparada: ['Lista para riel', 'curso'],
   en_riel: ['En riel', 'curso'],
   enviada: ['Enviada', 'aprobado'],
@@ -70,7 +69,7 @@ const ESTADOS = {
 const PASOS = [
   ['Solicitud', ['solicitada']],
   ['Autorización', ['por_autorizar']],
-  ['Revisión', ['en_revision', 'por_aprobar']],
+  ['Revisión', ['en_revision']],
   ['IF lista', ['preparada']],
   ['En riel', ['en_riel']],
   ['Enviada', ['enviada']]
@@ -80,13 +79,12 @@ const EVENTOS = {
   carrito_autorizado: 'Carrito autorizado', carrito_devuelto: 'Carrito devuelto al Jefe',
   lote_revisado: 'Lote revisado', cambio_propuesto: 'Cambio propuesto',
   cambio_aprobado: 'Cambio aprobado', cambio_rechazado: 'Cambio rechazado',
-  revision_cerrada: 'Revisión cerrada', revision_devuelta: 'Devuelta a revisión',
   if_creada: 'IF creada', en_riel: 'Material en riel', enviada: 'Transferencia enviada', incidencia: 'Incidencia',
   cancelada: 'Transferencia cancelada', operacion_fallida: 'Falló la operación en NetSuite'
 };
 const PENDIENTE = {
   solicitada: 'Apartar lotes', por_autorizar: 'Autorizar carrito', en_revision: 'Revisar placas',
-  por_aprobar: 'Aprobar revisión', preparada: 'Llevar al riel', en_riel: 'Escanear la salida'
+  preparada: 'Llevar al riel', en_riel: 'Escanear la salida'
 };
 const CAMBIOS = { sustituir: 'Cambiar lote', agregar: 'Agregar lote', quitar: 'Quitar lote', ajustar: 'Reducir m²' };
 
@@ -343,8 +341,7 @@ function pintarPanel() {
   const { t } = state;
   if (!t) { $('panelLista').innerHTML = '<div class="cart-empty">Elige una transferencia para ver su resumen.</div>'; return; }
   const decide = !t.operacion && esSupply() ? {
-    por_autorizar: ['autorizar', 'Autorizar carrito', 'devolver-carrito', 'Devolver al Jefe'],
-    por_aprobar: ['aprobar', 'Aprobar y crear IF', 'devolver-revision', 'Devolver']
+    por_autorizar: ['autorizar', 'Autorizar carrito', 'devolver-carrito', 'Devolver al Jefe']
   }[t.estado] : null;
   const decidible = pendientesDe(t).some(c => puedeDecidir(t, c));
   const sigue = t.pendiente_de.includes(state.rol) && !decide && !decidible && !t.operacion;
@@ -756,7 +753,7 @@ function avisosHTML(t) {
   }
   // Por qué regresó: el último evento que no es un intento contra NetSuite
   const ultimo = (t.eventos || []).filter(e => !e.evento.startsWith('operacion_')).at(-1);
-  if (['carrito_devuelto', 'revision_devuelta', 'incidencia'].includes(ultimo?.evento)) {
+  if (['carrito_devuelto', 'incidencia'].includes(ultimo?.evento)) {
     html += `<div class="tr-aviso alerta"><b>${EVENTOS[ultimo.evento]}:</b> ${esc(ultimo.datos.comentario || ultimo.datos.motivo)}</div>`;
   }
   return html;
@@ -766,7 +763,6 @@ function accionesHTML(t) {
   const b = (accion, texto, clase = 'btn-primary') => `<button class="btn ${clase}" data-accion="${accion}">${texto}</button>`;
   const botones = [];
   if (t.estado === 'por_autorizar' && esSupply()) botones.push(b('autorizar', 'Autorizar carrito'), b('devolver-carrito', 'Devolver al Jefe', 'btn-ghost'));
-  if (t.estado === 'por_aprobar' && esSupply()) botones.push(b('aprobar', 'Aprobar y crear IF'), b('devolver-revision', 'Devolver a revisión', 'btn-ghost'));
   if (t.estado === 'preparada' && esAlmacen()) botones.push(b('en-riel', 'En riel'));
   if (t.estado === 'en_riel' && esAlmacen()) {
     botones.push(`<a class="btn btn-primary" href="index.html">Ir al escáner</a><span class="tr-sub">Para la salida, elige ${esc(t.if_tranid)} y escanea todas las placas.</span>`);
@@ -1442,20 +1438,8 @@ const ACCIONES = {
     if (r) await actuar(`/cambios/${id}/decidir`, { aprobar: false, ...r }, { texto: 'Actualizando la TO…', ...NS, exito: 'Cambio rechazado' });
   },
   'cerrar-revision': async () => {
-    const conCambios = state.t.requiere_aprobacion;
-    const r = await pedir({
-      titulo: 'Terminar revisión', boton: 'Terminar',
-      texto: conCambios ? 'Hubo cambios: Supply Chain dará la aprobación final.' : 'No hubo cambios: se creará la IF.'
-    });
-    if (r) await actuar('/cerrar-revision', {}, { texto: conCambios ? 'Guardando…' : 'Creando la IF…', netsuite: !conCambios, exito: 'Revisión terminada' });
-  },
-  aprobar: async () => {
-    const r = await pedir({ titulo: 'Aprobar y crear IF', boton: 'Aprobar', campos: [comentario(true)] });
-    if (r) await actuar('/aprobar', { aprobar: true, ...r }, { texto: 'Creando la IF…', ...NS, exito: 'IF creada' });
-  },
-  'devolver-revision': async () => {
-    const r = await pedir({ titulo: 'Devolver a revisión', boton: 'Devolver', campos: [comentario()] });
-    if (r) await actuar('/aprobar', { aprobar: false, ...r }, { exito: 'Devuelta a revisión' });
+    const r = await pedir({ titulo: 'Terminar revisión', boton: 'Terminar y crear IF', texto: 'Se creará la IF con los lotes revisados.' });
+    if (r) await actuar('/cerrar-revision', {}, { texto: 'Creando la IF…', ...NS, exito: 'IF creada' });
   },
   'en-riel': async () => {
     const r = await pedir({ titulo: 'Material en riel', boton: 'Está en riel', texto: `${state.t.if_tranid} aparecerá en el escáner para la salida.` });
