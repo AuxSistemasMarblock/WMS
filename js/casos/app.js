@@ -1181,12 +1181,12 @@ async function cargarCasosRevision() {
   if (!tbody) return;
   const f = leerPeriodo('fRev');
   f.sucursal = ($('fRevSucursal') || {}).value || '';
-  f.estado = state.tab === 'creados'
-    ? 'pendiente_aprobacion'
-    : ((($('fHistEstado') || {}).value) || '');
+  // "Creados" siempre pide pendientes; solo el Historial guarda su filtro de estado
+  if (state.tab !== 'creados') f.estado = (($('fHistEstado') || {}).value) || '';
+  const estado = state.tab === 'creados' ? 'pendiente_aprobacion' : f.estado;
 
   const p = new URLSearchParams();
-  p.set('estado', f.estado);
+  p.set('estado', estado);
   if (f.sucursal) p.set('sucursal', f.sucursal.trim());
   if (f.desde) p.set('desde', f.desde);
   if (f.hasta) p.set('hasta', f.hasta);
