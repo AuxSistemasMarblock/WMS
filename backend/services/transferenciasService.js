@@ -266,6 +266,7 @@ async function listar(usuario, { estado } = {}) {
   revisarError(error);
   const transferencias = data.filter(visible).map(t => vista(ordenar(t)));
   return {
+    activa: activa(),
     transferencias,
     pendientes: transferencias.filter(t => t.pendiente_de.includes(usuario.rol)).length,
     sin_avance: transferencias.filter(t => t.sin_avance).length

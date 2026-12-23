@@ -177,7 +177,7 @@ La autenticación se realiza mediante tokens JWT firmados (`HS256`, 24h de expir
 | `jefe_almacen` | `index.html` | ✅ Lectura / Despacho | ✅ Consulta / Impresión | ❌ Sin acceso | ✅ Justifica errores de su ubicación | ❌ Sin acceso |
 | `gerente` | `dashboard.html` | ❌ Sin acceso | ❌ Sin acceso | ✅ Auditoría Global (Todas las sucursales) | ✅ Aprueba / Rechaza casos (Líder de Almacén) | ❌ Sin acceso |
 | `admin` | `dashboard.html` | ✅ Control Total | ✅ Control Total | ✅ Auditoría Global (Todas las sucursales) | ✅ Control Total | ✅ Exclusivo Admin |
-| `supply_chain` | Pendiente (pantalla de transferencias) | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
+| `supply_chain` | `transferencias.html` | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 | `cliente` | `index.html` | ✅ Solo Firma | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso | ❌ Sin acceso |
 
 > **Rol efectivo en el Gestor de Casos**: el `jefe_almacen` crea y da seguimiento a los casos de las discrepancias de **su** ubicación (respetando las ubicaciones compartidas); el `gerente` opera como **Líder de Almacén** y es el único rol junto con `admin` facultado para **aprobar o rechazar** los casos, adicionalmente a su acceso global al Dashboard.
@@ -798,6 +798,8 @@ Requiere la migración `0011_transferencias.sql` (rol `supply_chain`, tablas y f
 | `POST /:id/cancelar` | Supply Chain | cualquiera abierta → `cancelada` | Elimina la IF y cierra la TO |
 | `POST /:id/reintentar` | Aux, Jefe, Supply Chain | | Repite la operación que quedó a medias |
 
+- **Pantalla**: `transferencias.html` (`js/transferencias/app.js`), para Aux, Jefe, Supply Chain y admin. El menú muestra cuántas esperan al usuario; con el módulo desactivado y sin transferencias abiertas, el enlace se oculta (salvo a Supply Chain). La revisión física reutiliza `js/scanner.js`.
+- **Pendiente**: la salida en el contenedor (firmas de Auxiliar y Jefe, e IF a Shipped) todavía usa el flujo de ventas del escáner.
 - **Quién decide un cambio**: Supply Chain si sugirió ese lote o si el material queda fuera de la variación; si no, el Jefe. Las reglas están en `transferenciasReglas.js`.
 - **Operación pendiente**: si no se sabe si NetSuite aplicó un cambio (timeout, red), la respuesta es 502 con `code: "OPERACION_PENDIENTE"`. La transferencia queda bloqueada hasta usar `reintentar`, que no duplica registros.
 - **Ediciones simultáneas**: las acciones aceptan `version`; si ya cambió responden 409 con `code: "VERSION"`.
